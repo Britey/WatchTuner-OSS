@@ -8,6 +8,25 @@ struct IOSPracticeControlsSmoke {
         precondition(TuningDirection(cents: 4.99) == .inTune)
         precondition(TuningDirection(cents: 5) == .sharp)
 
+        let strings = GuitarString.allCases
+        precondition(strings.map(\.rawValue) == [40, 45, 50, 55, 59, 64])
+        for string in strings {
+            let hz = MusicalNote.frequency(midi: string.rawValue)
+            let reading = TunerMeasurement(hz: hz, target: string)!
+            precondition(reading.cents == 0 && reading.warning == nil)
+            precondition(string.label.hasSuffix(reading.detected.name))
+            for offset in [-1200.0, -51, -49, 49, 51, 1200] {
+                let shifted = hz * pow(2, offset / 1200)
+                let locked = TunerMeasurement(hz: shifted, target: string)!
+                let auto = TunerMeasurement(hz: shifted, target: nil)!
+                precondition(abs(locked.cents - offset) < 0.001 && locked.detected == auto.detected)
+                precondition((locked.warning != nil) == (abs(offset) > 50))
+                precondition((locked.warning == "Check the octave") == (abs(offset) == 1200))
+                precondition(auto.warning == nil)
+            }
+        }
+        print("PASS: six guitar strings, signed deviations, meter limits and octave warnings")
+
         let start = ContinuousClock.now
         var tempo = TapTempo()
         precondition(tempo.tap(at: start) == nil && tempo.waitingForSecondTap)
