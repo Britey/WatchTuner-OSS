@@ -3,6 +3,16 @@ import Foundation
 @main
 struct IOSToneInputSmoke {
     static func main() {
+        precondition(ToneNote.frequency(pitchClass: 9, octave: 4) == 440)
+        precondition(ToneNote.frequency(pitchClass: 0, octave: 4) == 261.63)
+        for octave in ToneNote.octaves {
+            for index in MusicalNote.pitchClasses.indices {
+                let hz = ToneNote.frequency(pitchClass: index, octave: octave)
+                precondition(ToneOutputPolicy.permits(hz))
+                precondition(MusicalNote(frequency: hz)?.name == "\(MusicalNote.pitchClasses[index])\(octave)")
+            }
+        }
+        print("PASS: chromatic tone range and note round-trips")
         var checks = 0
         for identifier in ["en_US", "fr_FR", "de_DE", "ar_EG", "fa_IR", "bn_BD"] {
             let locale = Locale(identifier: identifier)

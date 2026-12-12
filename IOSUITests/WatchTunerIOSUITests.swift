@@ -47,6 +47,37 @@ final class WatchTunerIOSUITests: XCTestCase {
         setProfile(original, in: app)
     }
 
+    func testPlayByNoteAndReturnToLiteralFrequency() {
+        let app = launch()
+        select("Tone", in: app)
+        let note = app.buttons["tone-note"]
+        let field = app.textFields["frequency-input"]
+        note.tap()
+        app.buttons["C4"].tap()
+        XCTAssertEqual(field.value as? String, "261.63")
+        element("tone-octave", in: app).tap()
+        app.buttons["Octave 5"].tap()
+        XCTAssertEqual(field.value as? String, "523.25")
+        XCTAssertEqual(note.label, "C5")
+        field.tap()
+        app.buttons["apply-frequency"].tap()
+        XCTAssertEqual(note.label, "C5")
+        field.tap()
+        app.buttons["clear-frequency"].tap()
+        field.typeText("523.25")
+        app.buttons["apply-frequency"].tap()
+        XCTAssertEqual(note.label, "Choose note")
+        note.tap()
+        app.buttons["A5"].tap()
+        XCTAssertEqual(note.label, "A5")
+        let preset = app.buttons["preset-440"]
+        if !preset.isHittable { app.swipeUp() }
+        preset.tap()
+        XCTAssertEqual(note.label, "Choose note")
+        XCTAssertEqual(field.value as? String, "440")
+        expectTransport("Play tone", in: app)
+    }
+
     func testApplyingUnchangedFrequencyDismissesEditor() {
         let app = launch()
         select("Tone", in: app)

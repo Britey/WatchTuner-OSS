@@ -4,6 +4,8 @@ import UIKit
 struct ContentView: View {
     @StateObject private var audio = IOSAudioController()
     @State private var settingsPresented = false
+    @State private var tonePitchClass: Int?
+    @State private var toneOctave = 4
     @State private var frequencyDraft: String?
     @State private var tapTempo = TapTempo()
     @State private var frequencyError: String?
@@ -192,6 +194,30 @@ struct ContentView: View {
                 }
             }
 
+            HStack {
+                Menu {
+                    ForEach(MusicalNote.pitchClasses.indices, id: \.self) { index in
+                        Button("\(MusicalNote.pitchClasses[index])\(toneOctave)") {
+                            selectNote(index)
+                        }
+                    }
+                } label: {
+                    Label(tonePitchClass.map { "\(MusicalNote.pitchClasses[$0])\(toneOctave)" } ?? "Choose note",
+                          systemImage: "music.note")
+                }
+                .accessibilityIdentifier("tone-note")
+                Spacer()
+                Picker("Octave", selection: $toneOctave) {
+                    ForEach(ToneNote.octaves, id: \.self) { Text("Octave \($0)").tag($0) }
+                }
+                .pickerStyle(.menu)
+                .accessibilityIdentifier("tone-octave")
+                .onChange(of: toneOctave) {
+                    if let tonePitchClass { selectNote(tonePitchClass) }
+                }
+            }
+            .buttonStyle(.bordered)
+
             VStack(spacing: 6) {
                 Slider(value: logarithmicFrequency, in: log2(20)...log2(8000))
                     .accessibilityLabel("Tone frequency")
@@ -243,10 +269,21 @@ struct ContentView: View {
     // consumes the draft before dismissing the keyboard, so blur cannot reapply it.
     private var frequencyText: Binding<String> {
         Binding(get: { frequencyDraft ?? ToneFrequencyInput.text(for: audio.frequency) },
-                set: { frequencyDraft = $0; frequencyError = nil })
+                set: { text in
+                    // TextField can echo its display value when focus changes.
+                    // Only a real edit starts a draft, even for a named tone.
+                    guard frequencyDraft != nil || text != ToneFrequencyInput.text(for: audio.frequency) else { return }
+                    frequencyDraft = text
+                    frequencyError = nil
+                })
     }
 
-    private func setFrequency(_ value: Double) {
+    private func selectNote(_ index: Int) {
+        setFrequency(ToneNote.frequency(pitchClass: index, octave: toneOctave), pitchClass: index)
+    }
+
+    private func setFrequency(_ value: Double, pitchClass: Int? = nil) {
+        tonePitchClass = pitchClass
         frequencyDraft = nil
         frequencyError = nil
         audio.frequency = min(8000, max(20, value))

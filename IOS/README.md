@@ -12,7 +12,9 @@ Silence, uncertain pitch and overload clear the reading. If you denied microphon
 
 ## Tone
 
-Enter 20–8,000 Hz and tap **Apply frequency** or **Play tone**. Valid entries round to the nearest 0.01 Hz. You can also use the logarithmic slider, 1 Hz stepper or presets. Switching modes discards an uncommitted draft. If an output route cannot generate the selected frequency, the app keeps your selection and stops playback.
+Use **Choose note** and **Octave** for chromatic tones from C1 through B7. Changing the octave retunes a selected note. Tap **Play tone** to start. You can change notes during playback.
+
+For a fixed frequency, enter 20–8,000 Hz and tap **Apply frequency** or **Play tone**. Valid entries round to the nearest 0.01 Hz. You can also use the logarithmic slider, 1 Hz stepper or presets. Each of these switches back to fixed Hz. Switching modes discards an uncommitted draft. If an output route cannot generate the selected frequency, the app keeps your selection and stops playback.
 
 ## Metronome
 
