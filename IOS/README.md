@@ -24,6 +24,8 @@ Set 30–240 BPM, 1–8 beats per bar and an optional first-beat accent. To matc
 
 Tap **Start metronome** to play. You can tap a new tempo during playback without restarting the beat. Clicks follow the audio sample clock. The visual indicator follows rendered beats and may lag the sound. There are no beat haptics.
 
+While stopped, open **Favorites** to save the current BPM, beats per bar and accent under a unique name of up to 40 characters. Tap a favorite to load it silently and clear the tap history. Use its trash button to delete it. Up to 20 favorites stay in local app preferences on this device.
+
 ## Audio and privacy
 
 Only one mode runs at a time. **Stop**, **Cancel**, switching modes, entering the background, an interruption or losing the audio route ends the session. Disconnecting an output during startup cancels the pending start. While playing or listening, a route or format change also stops audio. Nothing restarts automatically.
