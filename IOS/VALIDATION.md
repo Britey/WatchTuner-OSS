@@ -13,7 +13,7 @@ swift test --scratch-path .build/DSPBuild --configuration release --jobs 2
 
 The project check regenerates the iOS project and verifies deterministic output, Watch isolation, app and UI test source membership, production flags, the shared scheme, microphone prompt, icon and bundled Pitchy license. After an intentional change to the generator or source inventory, run `python3 Scripts/generate-ios-project.py` and review both generated files.
 
-With Swift 6, the project check also parses Swift syntax and runs offline checks for localized frequency entry, tuning direction, tap tempo, beat phase and visual transitions. Audio scenarios exercise startup route loss, expected category changes, stale notifications, nested callbacks, inactivity, cancellation, late activation and media-service resets. These checks use controlled callbacks without opening an audio device.
+With Swift 6, the project check also parses Swift syntax and runs offline checks for chromatic note round-trips, localized frequency entry, tuning direction, tap tempo, beat phase and visual transitions. Audio scenarios exercise startup route loss, expected category changes, stale notifications, nested callbacks, inactivity, cancellation, late activation and media-service resets. These checks use controlled callbacks without opening an audio device.
 
 The dependency audit checks both production projects. Its Mach-O fixture tests require a Mac with Xcode. To inspect a built app, pass `--bundle` and the path to its `.app` directory to the audit. The release SwiftPM suite requires macOS 15 or later and includes the [three known vocal regressions](../VALIDATION.md#known-failing-tests).
 
@@ -36,7 +36,7 @@ xcodebuild test-without-building -xctestrun .build/IOSSimulator/Build/Products/W
   -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" -parallel-testing-enabled NO -jobs 2
 ```
 
-Use a clean build directory with one matching manifest. The UI suite checks the idle tuner, profile persistence, dismissing an unchanged frequency, fractional tone entry, invalid drafts, tap tempo, explicit playback and mode changes. It never starts microphone capture. The simulator runs the playback engine and beat clock with muted output.
+Use a clean build directory with one matching manifest. The UI suite checks the idle tuner, profile persistence, dismissing an unchanged frequency, choosing notes and octaves, returning to fixed Hz, fractional tone entry, invalid drafts, tap tempo, explicit playback and mode changes. It never starts microphone capture. The simulator runs the playback engine and beat clock with muted output.
 
 ## Physical iPhone and iPad checklist
 

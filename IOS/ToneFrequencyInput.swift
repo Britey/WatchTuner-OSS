@@ -24,3 +24,13 @@ enum ToneFrequencyInput {
         return (frequency * 100).rounded() / 100
     }
 }
+
+/// Complete octaves that stay playable even at the extremes of concert pitch.
+enum ToneNote {
+    static let octaves = 1...7
+
+    static func frequency(pitchClass: Int, octave: Int) -> Double {
+        let hz = MusicalNote.frequency(midi: (octave + 1) * 12 + pitchClass)
+        return (hz * 100).rounded() / 100
+    }
+}
