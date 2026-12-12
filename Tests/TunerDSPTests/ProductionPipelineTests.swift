@@ -203,6 +203,23 @@ final class ProductionPipelineTests: XCTestCase {
         }
     }
 
+    @MainActor func testWeakPianoRootAndStretchedPartialsAtBothCadences() async {
+        let gains = [0.045, 1, 0.18, 0.46, 0.08, 0.3, 0.05, 0.12]
+        for (hz, stiffness) in [(110.0, 0.0015), (880.0, 0.0005)] {
+            let input = stringSamples(hz, gains: gains, stiffness: stiffness, count: Int(rate))
+            for block in [1024, 4800] {
+                let reports = replay(input, profile: .piano, block: block).filter { $0.0 > 0.3 }
+                XCTAssertEqual(reports.count, block == 1024 ? 32 : 7)
+                for (_, _, display) in reports {
+                    guard case let .pitch(actual, _) = display else {
+                        return XCTFail("Lost piano pitch at \(hz) Hz with \(block)-frame taps")
+                    }
+                    XCTAssertLessThan(abs(1200 * log2(actual / hz)), 5)
+                }
+            }
+        }
+    }
+
     @MainActor func testBrightStationaryVocalKeepsRootInsteadOfSecondHarmonic() async {
         for base in [300.0, 315, 330] {
             let input = bright(base, depth: 0)
