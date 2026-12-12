@@ -15,7 +15,7 @@ The project check regenerates the iOS project and verifies deterministic output,
 
 With Swift 6, the project check also parses Swift syntax and runs offline checks for chromatic note round-trips across all 52 A4 settings, localized frequency entry, six guitar targets, octave warnings, history gaps and expiry, tuning direction, tap tempo, beat phase, visual transitions and validation of saved favorites. Audio scenarios exercise startup route loss, expected category changes, stale notifications, nested callbacks, inactivity, cancellation, late activation and media-service resets. These checks use controlled callbacks without opening an audio device.
 
-The dependency audit checks both production projects. Its Mach-O fixture tests require a Mac with Xcode. To inspect a built app, pass `--bundle` and the path to its `.app` directory to the audit. The release SwiftPM suite requires macOS 15 or later and includes the [three known vocal regressions](../VALIDATION.md#known-failing-tests).
+The dependency audit checks both production projects. Its Mach-O fixture tests require a Mac with Xcode. To inspect a built app, pass `--bundle` and the path to its `.app` directory to the audit. The release SwiftPM suite requires macOS 15 or later and includes the [two known vocal vibrato regressions](../VALIDATION.md#known-failing-tests).
 
 On Linux with Swift 6, run `python3 Scripts/check-ios-project.py` and `python3 Scripts/check-portable-core.py`. The portable core uses a test-only scalar dot product and excludes the AVFAudio-dependent production pipeline tests. These checks cannot typecheck Apple APIs or establish audio performance.
 

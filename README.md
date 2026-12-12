@@ -60,7 +60,9 @@ A fractional phase accumulator advances using the active audio sample rate. Temp
 
 The microphone adapter passes timestamps in the buffer's sample-rate domain to a bounded worker. Only consecutive samples accumulate across buffers; unknown timing permits an independent full buffer, never splicing. Dropped/gapped/invalid input clears partial frames and invalidates old results. Capture assembly and analysis have separate one-deep queues. Each admitted sample copy keeps the configuration revision captured before copying. A queued buffer made obsolete by a profile/detector edit is discarded before timing recovery or frame assembly, including edits that return to the same profile. Voice/piano keep a 180 ms history with a nominal 20 ms overlap hop, but a callback produces at most one estimate. The supported 100 ms request therefore cannot guarantee 50 Hz display updates or fully resolve 6 Hz vibrato in time. At 48 kHz, synthetic 4800-frame input acquires after 300 ms; full 8640-frame unknown-timestamp input after 360 ms. These are sample-time observations excluding actual device/CPU/UI delays. A lower-latency sink-node capture path is a separate unresolved implementation/validation item. Real Watch timestamp validity, delivered sizes and retry success remain hardware checks; the simulator fixture does not prove them.
 
-The active Pitchy adaptation uses a normalized square difference function, selects the first key maximum at least 0.9 of the strongest, and refines its lag parabolically. It retains the application’s 0.8 clarity floor. A clear periodic result can still represent an unintended note or octave, including a stable wrong reading: bright vocals can lock an octave or roughly 19 semitones high. This occurs outside the three accepted bright-vocal regression groups too; those fixtures do not define a safe accuracy boundary. Very quiet periodic hum may be reported as a note, and stronger hum can change a source’s note/octave. Use one isolated source at a time; neither the clarity score nor level adjustment separates simultaneous sources. The legacy harmonic estimators remain for regression coverage and are not selectable in the app. Pitchy’s complete MIT attribution remains in Settings.
+The active Pitchy adaptation uses a normalized square difference function. It starts with the first key maximum at least 0.9 of the strongest and refines the lag parabolically. If the second harmonic dominates, the tuner can recover a weak fundamental one octave below that estimate. The doubled period must improve clarity by at least 0.01. The third partial and either the first or fifth must also stand out against neighboring frequencies. A single ringing fifth is insufficient evidence.
+
+Play one isolated note at a time. A stable reading can still be wrong, especially with missing partials, ringing strings or bright vocal vibrato. Very quiet periodic hum may register as a note, and stronger hum can change the reported octave. Pitchy’s complete MIT attribution remains in Settings.
 
 ## Tuner profiles
 
@@ -74,7 +76,7 @@ Changing profile while listening immediately clears the reading and invalidates 
 
 Synthetic tests exercise the analysis ranges and confirmation policies. Microphone accuracy, device latency, and power use require hardware validation.
 
-Piano inharmonicity can bias pitch readings sharp. The piano profile uses equal temperament and provides no stretch-tuning curve.
+On a piano, upper partials can be slightly sharp relative to exact multiples of the first partial. To reduce this bias, Piano measures phase advance in two overlapping parts of the same audio window. When the first partial is weak or poorly resolved, Piano can use half the second partial’s frequency if the third agrees. That fallback can still read slightly sharp. If neither measurement is reliable, the tuner keeps the period estimate.
 
 ## Watch controls
 

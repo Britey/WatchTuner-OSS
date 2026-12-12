@@ -8,6 +8,8 @@ Tap **Listen**, allow microphone access and sing one note or play one string or 
 
 The display shows the measured frequency, nearest equal-tempered note, reference frequency and deviation in cents. Concert pitch starts at A4 = 440 Hz. **In tune** means less than five cents from the reference in either direction. At five cents or more, **Flat** means below the reference and **Sharp** means above it. VoiceOver reads the direction and cents with the note.
 
+With **Piano**, release the pedal and let the attack settle. The tuner checks the lower partials to reduce sharp readings on bass notes. It still uses equal temperament, without a piano stretch curve. For any profile, the tuner checks for a weak fundamental when the second harmonic dominates. Ringing strings, hum or strong vocal vibrato can still give a wrong octave or no reading.
+
 With **Guitar**, leave **String** on **Auto** to follow the nearest note, or choose a standard open string from 6 (E2) to 1 (E4). The large note still shows what the tuner hears. The reference and cents now compare it with your target. Beyond ±50 cents, a warning replaces the meter. If the reading is about an octave off, check the string and pluck again before tightening. Changing profiles returns to Auto.
 
 Silence, uncertain pitch and overload clear the reading. If you denied microphone access, choose **Open microphone settings**, allow access and return to tap **Listen**. Tone and Metronome work without microphone access.
