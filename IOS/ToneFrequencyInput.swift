@@ -19,6 +19,8 @@ enum ToneFrequencyInput {
             return String(character)
         }.joined()
         guard let frequency = Double(normalized), ToneOutputPolicy.permits(frequency) else { return nil }
-        return frequency
+        // Validate the unrounded request first, then commit the same precision
+        // to the text field, accessibility values and oscillator target.
+        return (frequency * 100).rounded() / 100
     }
 }

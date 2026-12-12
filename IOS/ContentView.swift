@@ -4,7 +4,8 @@ import UIKit
 struct ContentView: View {
     @StateObject private var audio = IOSAudioController()
     @State private var settingsPresented = false
-    @State private var frequencyText = "440"
+    @State private var frequencyDraft: String?
+    @State private var tapTempo = TapTempo()
     @State private var frequencyError: String?
     @FocusState private var frequencyFocused: Bool
     @ScaledMetric(relativeTo: .largeTitle) private var readingSize = 76.0
@@ -51,16 +52,15 @@ struct ContentView: View {
             .sheet(isPresented: $settingsPresented) { settings }
         }
         .onChange(of: audio.mode) {
-            frequencyFocused = false
+            frequencyDraft = nil
             frequencyError = nil
+            frequencyFocused = false
+            tapTempo.reset()
             audio.changeMode()
         }
-        .onChange(of: audio.frequency) {
-            audio.updateFrequency()
-            if !frequencyFocused { syncFrequencyText() }
-        }
+        .onChange(of: audio.frequency) { audio.updateFrequency() }
         .onChange(of: frequencyFocused) {
-            if !frequencyFocused { _ = applyFrequency() }
+            if !frequencyFocused && audio.mode == .tone && frequencyDraft != nil { _ = applyFrequency() }
         }
         .onChange(of: audio.bpm) { audio.updateMetronome() }
         .onChange(of: audio.beatsPerBar) { audio.updateMetronome() }
@@ -74,23 +74,32 @@ struct ContentView: View {
             HStack {
                 Label(audio.profile.rawValue, systemImage: "waveform")
                     .font(.headline)
+                    .accessibilityIdentifier("current-profile")
                 Spacer()
                 Button("Change") { settingsPresented = true }
                     .font(.subheadline)
             }
 
             VStack(spacing: 8) {
-                Text(currentNote?.name ?? "—")
-                    .font(.system(size: readingSize, weight: .semibold, design: .rounded))
-                    .minimumScaleFactor(0.6)
-                    .lineLimit(1)
-                    .foregroundStyle(.mint)
-                Text(currentHz.map { String(format: "%.1f Hz", $0) } ?? "— Hz")
-                    .font(.title2.monospacedDigit())
-                Text(currentNote.map { String(format: "Reference %.2f Hz", $0.referenceHz) } ?? signalLabel)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
+                if let note = currentNote, let hz = currentHz {
+                    Text(note.name)
+                        .font(.system(size: readingSize, weight: .semibold, design: .rounded))
+                        .minimumScaleFactor(0.6)
+                        .lineLimit(1)
+                        .foregroundStyle(.mint)
+                    Text(String(format: "%.1f Hz", hz))
+                        .font(.title2.monospacedDigit())
+                    Text(String(format: "Reference %.2f Hz", note.referenceHz))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Image(systemName: audio.running ? "waveform" : "mic")
+                        .font(.largeTitle)
+                        .foregroundStyle(.mint)
+                    Text(signalLabel)
+                        .font(.title3.weight(.medium))
+                        .multilineTextAlignment(.center)
+                }
             }
             .frame(maxWidth: .infinity, minHeight: 180)
             .accessibilityElement(children: .ignore)
@@ -98,17 +107,25 @@ struct ContentView: View {
             .accessibilityValue(pitchAccessibilityValue)
             .accessibilityIdentifier("tuner-reading")
 
-            IOSCentsMeter(cents: currentNote?.cents)
-            Text(currentNote.map { String(format: "%+.0f cents", $0.cents) } ?? "Waiting for a clear pitch")
-                .font(.headline.monospacedDigit())
-                .foregroundStyle(currentNote.map { abs($0.cents) < 5 ? Color.mint : .primary } ?? .secondary)
+            if audio.microphonePermissionDenied && !audio.starting && !audio.running {
+                Button("Open microphone settings") { audio.openSettings() }
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("microphone-settings")
+            } else {
+                IOSCentsMeter(cents: currentNote?.cents)
+            }
+            if let note = currentNote {
+                Text(TuningDirection.description(cents: note.cents))
+                    .font(.headline.monospacedDigit())
+                    .foregroundStyle(TuningDirection(cents: note.cents) == .inTune ? Color.mint : .primary)
+                    .accessibilityHidden(true)
+            }
             Text("A4 = 440 Hz")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
         .padding(24)
         .background(cardBackground, in: RoundedRectangle(cornerRadius: 24))
-        .accessibilityIdentifier("tuner-panel")
         .followedByGuidance(audio.profile.guidance)
     }
 
@@ -121,14 +138,18 @@ struct ContentView: View {
 
     private var pitchAccessibilityValue: String {
         guard let hz = currentHz, let note = currentNote else { return signalLabel }
-        return String(format: "%@, %.1f hertz, %+.0f cents, reference %.2f hertz", note.name, hz, note.cents, note.referenceHz)
+        return String(format: "%@, %.1f hertz, %@, reference %.2f hertz",
+                      note.name, hz, TuningDirection.description(cents: note.cents), note.referenceHz)
     }
 
     private var signalLabel: String {
         if audio.starting { return "Preparing microphone…" }
-        guard audio.running else { return "Tap Listen to begin" }
+        guard audio.running else {
+            if audio.microphonePermissionDenied { return "Microphone access is off" }
+            return audio.status
+        }
         switch audio.reading {
-        case .silence: return "No signal"
+        case .silence: return "Listening for a signal"
         case .unclear: return "No clear pitch"
         case .clipped: return "Input overload — move farther away"
         case .pitch: return "Listening"
@@ -143,7 +164,7 @@ struct ContentView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Frequency").font(.subheadline).foregroundStyle(.secondary)
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    TextField("Frequency", text: $frequencyText)
+                    TextField("Frequency", text: frequencyText)
                         .font(.system(.largeTitle, design: .rounded, weight: .semibold).monospacedDigit())
                         .keyboardType(.decimalPad)
                         .focused($frequencyFocused)
@@ -153,8 +174,17 @@ struct ContentView: View {
                         .accessibilityIdentifier("frequency-input")
                     Text("Hz").font(.title2).foregroundStyle(.secondary)
                     if frequencyFocused {
-                        Button("Apply") { _ = applyFrequency() }.font(.body)
+                        Button("Clear frequency", systemImage: "xmark.circle.fill") {
+                            frequencyDraft = ""
+                            frequencyError = nil
+                        }
+                        .labelStyle(.iconOnly)
+                        .accessibilityIdentifier("clear-frequency")
                     }
+                }
+                if frequencyFocused {
+                    Button("Apply frequency") { _ = applyFrequency() }
+                        .accessibilityIdentifier("apply-frequency")
                 }
                 if let frequencyError {
                     Text(frequencyError).font(.caption).foregroundStyle(.orange)
@@ -165,7 +195,7 @@ struct ContentView: View {
             VStack(spacing: 6) {
                 Slider(value: logarithmicFrequency, in: log2(20)...log2(8000))
                     .accessibilityLabel("Tone frequency")
-                    .accessibilityValue("\(Int(audio.frequency)) hertz")
+                    .accessibilityValue("\(ToneFrequencyInput.text(for: audio.frequency)) hertz")
                     .accessibilityIdentifier("frequency-slider")
                 HStack {
                     Text("20 Hz")
@@ -174,7 +204,7 @@ struct ContentView: View {
                 }.font(.caption).foregroundStyle(.secondary)
             }
             Stepper("Adjust by 1 Hz", value: toneFrequency, in: 20...8000, step: 1)
-                .accessibilityValue("\(Int(audio.frequency)) hertz")
+                .accessibilityValue("\(ToneFrequencyInput.text(for: audio.frequency)) hertz")
                 .accessibilityIdentifier("frequency-stepper")
 
             ViewThatFits(in: .horizontal) {
@@ -209,27 +239,38 @@ struct ContentView: View {
         Binding(get: { log2(audio.frequency) }, set: { setFrequency(pow(2, $0).rounded()) })
     }
 
+    // A nil draft displays the committed value. Applying or choosing a preset
+    // consumes the draft before dismissing the keyboard, so blur cannot reapply it.
+    private var frequencyText: Binding<String> {
+        Binding(get: { frequencyDraft ?? ToneFrequencyInput.text(for: audio.frequency) },
+                set: { frequencyDraft = $0; frequencyError = nil })
+    }
+
     private func setFrequency(_ value: Double) {
-        frequencyFocused = false
+        frequencyDraft = nil
         frequencyError = nil
         audio.frequency = min(8000, max(20, value))
-        syncFrequencyText()
+        frequencyFocused = false
     }
 
     @discardableResult private func applyFrequency() -> Bool {
-        guard let value = ToneFrequencyInput.frequency(from: frequencyText) else {
+        guard let draft = frequencyDraft else {
+            frequencyFocused = false
+            return true
+        }
+        guard let value = ToneFrequencyInput.frequency(from: draft) else {
             frequencyError = ToneOutputPolicy.frequencyGuidance
             return false
         }
-        frequencyError = nil
-        audio.frequency = value
-        frequencyFocused = false
-        syncFrequencyText()
+        setFrequency(value)
         return true
     }
 
-    private func syncFrequencyText() {
-        frequencyText = ToneFrequencyInput.text(for: audio.frequency)
+    private var manualTempo: Binding<Double> {
+        Binding(get: { audio.bpm }, set: { bpm in
+            tapTempo.reset()
+            audio.bpm = bpm
+        })
     }
 
     private var metronome: some View {
@@ -250,10 +291,25 @@ struct ContentView: View {
             .accessibilityValue("\(Int(audio.bpm)) beats per minute")
             .accessibilityIdentifier("bpm-value")
 
-            Slider(value: $audio.bpm, in: 30...240, step: 1)
+            Button {
+                if let bpm = tapTempo.tap() { audio.bpm = Double(bpm) }
+            } label: {
+                Label(tapTempo.waitingForSecondTap ? "Tap again" : "Tap tempo", systemImage: "hand.tap")
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(.bordered)
+            .accessibilityIdentifier("tap-tempo")
+            .accessibilityHint("Tap at least twice to set the tempo.")
+            .task(id: tapTempo.lastTap) {
+                guard let last = tapTempo.lastTap else { return }
+                try? await Task.sleep(until: last + TapTempo.timeout, clock: .continuous)
+                if !Task.isCancelled && last == tapTempo.lastTap { tapTempo.reset() }
+            }
+
+            Slider(value: manualTempo, in: 30...240, step: 1)
                 .accessibilityLabel("Tempo")
                 .accessibilityValue("\(Int(audio.bpm)) beats per minute")
-            Stepper("Adjust by 1 BPM", value: $audio.bpm, in: 30...240, step: 1)
+            Stepper("Adjust by 1 BPM", value: manualTempo, in: 30...240, step: 1)
                 .accessibilityIdentifier("tempo-stepper")
             Divider()
             Stepper(value: $audio.beatsPerBar, in: 1...8) {
@@ -264,7 +320,7 @@ struct ContentView: View {
                 .accessibilityIdentifier("accent-toggle")
 
             HStack(spacing: 12) {
-                ForEach(0..<audio.displayedBeatsPerBar, id: \.self) { beat in
+                ForEach(0..<audio.beat.beatsPerBar, id: \.self) { beat in
                     Circle()
                         .fill(beatColor(beat))
                         .frame(maxWidth: 28)
@@ -272,14 +328,14 @@ struct ContentView: View {
                         .overlay {
                             Text("\(beat + 1)")
                                 .font(.caption2.bold())
-                                .foregroundStyle(audio.beatIndex == beat && audio.beatFlash ? .black : .secondary)
+                                .foregroundStyle(audio.beat.index == beat && audio.beat.flashing ? .black : .secondary)
                         }
                 }
             }
             .frame(maxWidth: .infinity, minHeight: 36)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Beat")
-            .accessibilityValue(audio.beatIndex.map { "\($0 + 1) of \(audio.displayedBeatsPerBar)" } ?? "Ready")
+            .accessibilityValue(audio.beat.index.map { "\($0 + 1) of \(audio.beat.beatsPerBar)" } ?? "Ready")
             .accessibilityIdentifier("beat-value")
         }
         .padding(24)
@@ -287,28 +343,24 @@ struct ContentView: View {
     }
 
     private func beatColor(_ beat: Int) -> Color {
-        guard audio.beatIndex == beat, audio.beatFlash else { return .secondary.opacity(0.2) }
+        guard audio.beat.index == beat, audio.beat.flashing else { return .secondary.opacity(0.2) }
         return beat == 0 && audio.accentFirstBeat ? .orange : .mint
     }
 
     private var audioStatus: some View {
         VStack(spacing: 10) {
-            Text(audio.status)
-                .font(.subheadline)
-                .accessibilityIdentifier("audio-status")
+            if audio.mode != .tuner || audio.running {
+                Text(audio.status)
+                    .font(.subheadline)
+                    .accessibilityIdentifier("audio-status")
+            }
             if !audio.route.isEmpty {
                 Label(audio.route, systemImage: audio.mode == .tuner ? "mic" : "speaker.wave.2")
                     .font(.caption)
             }
-            if audio.mode == .tuner {
-                if audio.microphonePermissionDenied {
-                    Button("Open microphone settings") { audio.openSettings() }
-                        .frame(minHeight: 44)
-                        .accessibilityIdentifier("microphone-settings")
-                } else if !audio.running && !audio.starting {
-                    Text("The tuner uses your microphone to measure one voice or instrument at a time.")
-                        .font(.footnote)
-                }
+            if audio.mode == .tuner && !audio.running && !audio.starting {
+                Text("The tuner uses your microphone to measure one voice or instrument at a time.")
+                    .font(.footnote)
             }
         }
         .foregroundStyle(.secondary)
@@ -333,6 +385,7 @@ struct ContentView: View {
         .buttonStyle(.borderedProminent)
         .tint(audio.running || audio.starting ? .red : .mint)
         .foregroundStyle(audio.running || audio.starting ? .white : .black)
+        .disabled(!audio.mediaServicesAvailable)
         .accessibilityIdentifier("audio-toggle")
         .frame(maxWidth: 620)
         .padding(.horizontal, 20)
@@ -344,7 +397,7 @@ struct ContentView: View {
     private var transportTitle: String {
         if audio.starting { return "Cancel" }
         if audio.running { return "Stop" }
-        return audio.mode == .tuner ? "Listen" : audio.mode == .tone ? "Play tone" : "Start metronome"
+        return audio.startTitle
     }
 
     private var settings: some View {
@@ -430,7 +483,7 @@ private struct IOSCentsMeter: View {
                         .offset(x: geometry.size.width / 2 - 1)
                     if let cents {
                         Circle()
-                            .fill(abs(cents) < 5 ? Color.mint : .orange)
+                            .fill(TuningDirection(cents: cents) == .inTune ? Color.mint : .orange)
                             .frame(width: 16, height: 16)
                             .offset(x: (min(50, max(-50, cents)) + 50) / 100 * (geometry.size.width - 16))
                     }
@@ -447,9 +500,8 @@ private struct IOSCentsMeter: View {
             .font(.caption.monospacedDigit())
             .foregroundStyle(.secondary)
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Cents meter")
-        .accessibilityValue(cents.map { String(format: "%+.0f cents from nearest note", $0) } ?? "No pitch")
+        // The reading above already announces direction and cents together.
+        .accessibilityHidden(true)
     }
 }
 

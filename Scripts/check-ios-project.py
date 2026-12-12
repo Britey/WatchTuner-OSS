@@ -14,6 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT = ROOT / 'WatchTunerIOS.xcodeproj'
+HISTORICAL = {'PitchDetector.swift', 'HarmonicSpectrum.swift', 'VocalPeriodEstimator.swift'}
 
 
 def parse_openstep(text):
@@ -74,32 +75,48 @@ def main():
     objects = project['objects']
     root = objects[project['rootObject']]
     assert root['isa'] == 'PBXProject'
-    targets = [objects[key] for key in root['targets']]
-    assert len(targets) == 1 and targets[0]['name'] == 'WatchTunerIOS'
-    target = targets[0]
+    targets = {objects[key]['name']: key for key in root['targets']}
+    assert len(root['targets']) == 2 and set(targets) == {'WatchTunerIOS', 'WatchTunerIOSUITests'}
+    app_id, test_id = targets['WatchTunerIOS'], targets['WatchTunerIOSUITests']
+    target, tests = objects[app_id], objects[test_id]
     assert target['productType'] == 'com.apple.product-type.application'
+    assert tests['productType'] == 'com.apple.product-type.bundle.ui-testing'
+    assert [objects[key]['target'] for key in tests['dependencies']] == [app_id]
     references = {key: obj for key, obj in objects.items() if obj['isa'] == 'PBXFileReference'}
     for reference in references.values():
         if reference['sourceTree'] == 'SOURCE_ROOT':
             assert (ROOT / reference['path']).exists(), f'Missing source/resource {reference["path"]}'
-    phases = [objects[key] for key in target['buildPhases']]
-    source_phase = next(p for p in phases if p['isa'] == 'PBXSourcesBuildPhase')
-    actual = [references[objects[key]['fileRef']]['path'] for key in source_phase['files']]
-    expected = sorted(str(p.relative_to(ROOT)) for p in [*ROOT.glob('IOS/*.swift'), *ROOT.glob('Sources/TunerDSP/*.swift')])
-    assert len(actual) == len(set(actual)) and sorted(actual) == expected, 'Incomplete/duplicate iOS source inventory'
-    assert not any(path.startswith(('App/', 'UITests/')) for path in actual), 'Watch app included in iOS target'
-    for key in objects[target['buildConfigurationList']]['buildConfigurations']:
-        settings = objects[key]['buildSettings']
-        assert settings['SUPPORTED_PLATFORMS'] == 'iphoneos iphonesimulator'
-        assert settings['IPHONEOS_DEPLOYMENT_TARGET'] == '18.0'
-        assert settings['INFOPLIST_FILE'] == 'IOS/Info.plist'
-        assert 'DEVELOPMENT_TEAM' not in settings
+
+    def sources(build_target):
+        phases = [objects[key] for key in build_target['buildPhases']]
+        source_phase, = [phase for phase in phases if phase['isa'] == 'PBXSourcesBuildPhase']
+        return [references[objects[key]['fileRef']]['path'] for key in source_phase['files']]
+
+    actual = sources(target)
+    dsp = [p for p in ROOT.glob('Sources/TunerDSP/*.swift') if p.name not in HISTORICAL]
+    expected = sorted(str(p.relative_to(ROOT)) for p in [*ROOT.glob('IOS/*.swift'), *dsp])
+    assert sorted(actual) == expected, 'Incomplete/duplicate iOS production source inventory'
+    assert sources(tests) == ['IOSUITests/WatchTunerIOSUITests.swift']
+    for build_target in (target, tests):
+        configurations = objects[build_target['buildConfigurationList']]['buildConfigurations']
+        assert sorted(objects[key]['name'] for key in configurations) == ['Debug', 'Release']
+        for key in configurations:
+            settings = objects[key]['buildSettings']
+            assert settings['SUPPORTED_PLATFORMS'] == 'iphoneos iphonesimulator'
+            assert settings['IPHONEOS_DEPLOYMENT_TARGET'] == '18.0'
+            assert 'DEVELOPMENT_TEAM' not in settings
+            if build_target is target:
+                assert settings['INFOPLIST_FILE'] == 'IOS/Info.plist'
+                assert settings['SWIFT_ACTIVE_COMPILATION_CONDITIONS'] == '$(inherited) WATCHTUNER_APP'
+            else:
+                assert settings['TEST_TARGET_NAME'] == target['name']
     with (ROOT / 'IOS/Info.plist').open('rb') as stream:
         info = plistlib.load(stream)
     assert info['NSMicrophoneUsageDescription'].strip()
     assert 'UIBackgroundModes' not in info, 'iOS MVP is foreground-only'
     assert info['CFBundleIdentifier'] == '$(PRODUCT_BUNDLE_IDENTIFIER)'
     assert 'WKApplication' not in info and 'WKWatchOnly' not in info
+    phases = [objects[key] for key in target['buildPhases']]
     resources = next(p for p in phases if p['isa'] == 'PBXResourcesBuildPhase')
     resource_paths = {references[objects[key]['fileRef']]['path'] for key in resources['files']}
     assert {'IOS/Assets.xcassets', 'ThirdParty/Pitchy-4.1.0-LICENSE.txt'} <= resource_paths
@@ -110,30 +127,38 @@ def main():
         assert int.from_bytes(png[16:20], 'big') == int.from_bytes(png[20:24], 'big') == 1024
     scheme = ET.parse(tracked[1])
     for buildable in scheme.findall('.//BuildableReference'):
-        assert buildable.attrib['BlueprintIdentifier'] == root['targets'][0]
+        identifier = targets[buildable.attrib['BlueprintName']]
+        assert buildable.attrib['BlueprintIdentifier'] == identifier
+        assert buildable.attrib['BuildableName'] == references[objects[identifier]['productReference']]['path']
         assert buildable.attrib['ReferencedContainer'] == 'container:WatchTunerIOS.xcodeproj'
-    assert scheme.find('.//LaunchAction/BuildableProductRunnable') is not None
-    print(f'PASS: deterministic project, {len(actual)} sources, valid object graph/paths/plist/scheme/icon/license, Watch generator isolation')
+    build_for_tests = scheme.findall('.//BuildActionEntry[@buildForTesting="YES"]/BuildableReference')
+    assert {ref.attrib['BlueprintIdentifier'] for ref in build_for_tests} == {app_id, test_id}
+    testable, = scheme.findall('.//TestAction/Testables/TestableReference[@skipped="NO"]/BuildableReference')
+    assert testable.attrib['BlueprintIdentifier'] == test_id
+    for action in ['LaunchAction', 'ProfileAction']:
+        runnable = scheme.find(f'.//{action}/BuildableProductRunnable/BuildableReference')
+        assert runnable is not None and runnable.attrib['BlueprintIdentifier'] == app_id
+    print(f'PASS: deterministic project, {len(actual)} production sources, UI test target, valid object graph/paths/plist/scheme/icon/license, Watch generator isolation')
     if args.swiftc:
-        subprocess.run([args.swiftc, '-frontend', '-parse', '-swift-version', '6', *[str(ROOT / p) for p in actual if p.startswith('IOS/')]], check=True)
+        swift_sources = [str(ROOT / p) for p in actual + sources(tests) if p.startswith(('IOS/', 'IOSUITests/'))]
+        subprocess.run([args.swiftc, '-frontend', '-parse', '-swift-version', '6', *swift_sources], check=True)
         print('PASS: iOS Swift syntax parsed (imports and Apple API types are NOT checked)')
         with tempfile.TemporaryDirectory(prefix='watchtuner-input-') as temporary:
             environment = os.environ.copy()
             environment['CLANG_MODULE_CACHE_PATH'] = str(Path(temporary) / 'cache')
-            executable = str(Path(temporary) / 'tone-input-smoke')
-            subprocess.run([args.swiftc, '-O', '-swift-version', '6',
-                            str(ROOT / 'IOS/ToneFrequencyInput.swift'),
-                            str(ROOT / 'Sources/TunerDSP/SineOscillator.swift'),
-                            str(ROOT / 'Scripts/IOSToneInputSmoke.swift'), '-o', executable],
-                           env=environment, check=True)
-            subprocess.run([executable], check=True)
-            audio_executable = str(Path(temporary) / 'audio-lifetime-smoke')
-            subprocess.run([args.swiftc, '-O', '-swift-version', '6',
-                            str(ROOT / 'IOS/IOSAudioLifetime.swift'),
-                            str(ROOT / 'Sources/TunerDSP/AudioLifecycle.swift'),
-                            str(ROOT / 'Scripts/IOSAudioLifetimeSmoke.swift'), '-o', audio_executable],
-                           env=environment, check=True)
-            subprocess.run([audio_executable], check=True)
+            checks = [
+                ('IOSToneInputSmoke', 'ToneFrequencyInput', 'SineOscillator'),
+                ('IOSAudioLifetimeSmoke', 'IOSAudioLifetime', 'AudioLifecycle'),
+                ('IOSPracticeControlsSmoke', 'PracticeControls', 'Metronome'),
+            ]
+            for smoke, adapter, core in checks:
+                executable = str(Path(temporary) / smoke)
+                subprocess.run([args.swiftc, '-O', '-j', '2', '-swift-version', '6',
+                                str(ROOT / f'IOS/{adapter}.swift'),
+                                str(ROOT / f'Sources/TunerDSP/{core}.swift'),
+                                str(ROOT / f'Scripts/{smoke}.swift'), '-o', executable],
+                               env=environment, check=True)
+                subprocess.run([executable], check=True)
     else:
         print('SKIP: Swift syntax parse; swiftc not found')
 

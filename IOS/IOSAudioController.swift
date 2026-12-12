@@ -67,6 +67,13 @@ private final class IOSMetronomeRenderer: @unchecked Sendable {
 @MainActor final class IOSAudioController: ObservableObject {
     enum Mode: String, CaseIterable { case tuner = "Tuner", tone = "Tone", metronome = "Metro" }
     @Published var mode: Mode = .tuner
+    var startTitle: String {
+        switch mode {
+        case .tuner: "Listen"
+        case .tone: "Play tone"
+        case .metronome: "Start metronome"
+        }
+    }
     @Published private(set) var profile: TunerProfile
     private var pitchProcessor: PitchCaptureProcessor?
     private var vocalDisplay = VocalDisplaySmoother()
@@ -77,11 +84,10 @@ private final class IOSMetronomeRenderer: @unchecked Sendable {
     @Published var bpm = 120.0
     @Published var beatsPerBar = 4
     @Published var accentFirstBeat = true
-    @Published private(set) var beatIndex: Int?
-    @Published private(set) var beatFlash = false
-    @Published private(set) var displayedBeatsPerBar = 4
+    @Published private(set) var beat = BeatDisplay()
     @Published private(set) var reading: PitchReading = .silence
-    @Published private(set) var status = "Ready"
+    private static let tunerPrompt = "Tap Listen to begin"
+    @Published private(set) var status = IOSAudioController.tunerPrompt
     @Published private(set) var route = ""
     @Published private(set) var running = false
     @Published private(set) var starting = false
@@ -98,20 +104,15 @@ private final class IOSMetronomeRenderer: @unchecked Sendable {
     private var retiringEngine: AVAudioEngine?
     private var activeRoute: AudioRouteState?
     private let observers = IOSAudioObservers()
+    private var sessionObservers: IOSAudioObservers?
+    private var sessionEvents: IOSAudioSessionEvents?
+    private var stopping = false
     private var audioObjects = IOSAudioObjectLifetime()
-    private var mediaServicesAvailable = true
+    @Published private(set) var mediaServicesAvailable = true
 
     init() {
         profile = TunerProfile.load(from: .standard)
         let center = NotificationCenter.default
-        observers.tokens.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] notification in
-            let type = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
-            guard type == AVAudioSession.InterruptionType.began.rawValue else { return }
-            Task { @MainActor in
-                guard let self, self.running || self.starting else { return }
-                self.stop(message: "Audio interrupted. Tap Start to resume.", immediately: true)
-            }
-        })
         for name in [AVAudioSession.mediaServicesWereLostNotification, AVAudioSession.mediaServicesWereResetNotification] {
             observers.tokens.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 // queue.main is synchronous: invalidate before any queued fade,
@@ -121,37 +122,65 @@ private final class IOSMetronomeRenderer: @unchecked Sendable {
                 }
             })
         }
-        observers.tokens.append(center.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main) { [weak self] notification in
+    }
+
+    private func observeSession() -> IOSAudioSessionEvents {
+        let events = IOSAudioSessionEvents(lifecycle: lifecycle, objects: audioObjects) { [weak self] reason in
+            guard let self else { return }
+            let message = switch reason {
+            case .interruption: "Audio interrupted."
+            case .route: "Audio route changed."
+            case .configuration: "Audio configuration changed."
+            }
+            self.stop(message: "\(message) Tap \(self.startTitle) to resume.", immediately: true)
+        }
+        sessionEvents = events
+        let session = IOSAudioObservers()
+        sessionObservers = session
+        let center = NotificationCenter.default
+        session.tokens.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { notification in
+            let type = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+            guard type == AVAudioSession.InterruptionType.began.rawValue else { return }
+            MainActor.assumeIsolated { events.interruptionBegan() }
+        })
+        session.tokens.append(center.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main) { [weak self] notification in
             let changedEngine = (notification.object as? AVAudioEngine).map(ObjectIdentifier.init)
-            Task { @MainActor in
-                guard let self, self.audioObjects.isValid, self.running || self.starting,
-                      let engine = self.engine, changedEngine == ObjectIdentifier(engine),
-                      !engine.isRunning else { return }
-                self.stop(message: "Audio configuration changed. Tap Start to resume.", immediately: true)
+            MainActor.assumeIsolated {
+                events.configurationChanged {
+                    guard let self, self.running, let engine = self.engine,
+                          changedEngine == ObjectIdentifier(engine) else { return false }
+                    return !engine.isRunning
+                }
             }
         })
-        observers.tokens.append(center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] notification in
+        session.tokens.append(center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] notification in
             let reason = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
-            Task { @MainActor in
-                guard let self, self.mediaServicesAvailable, self.audioObjects.isValid else { return }
-                self.updateRoute()
-                guard self.running else { return }
-                let event: AudioRouteEvent
-                switch reason {
-                case AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue: event = .lostDevice
-                case AVAudioSession.RouteChangeReason.noSuitableRouteForCategory.rawValue: event = .noSuitableRoute
-                default: event = .changed
-                }
-                if AudioRoutePolicy.shouldStop(previous: self.activeRoute, current: self.routeState(), event: event) {
-                    self.stop(message: "Audio route changed. Tap Start to resume.", immediately: true)
-                }
+            let event: AudioRouteEvent
+            switch reason {
+            case AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue: event = .lostDevice
+            case AVAudioSession.RouteChangeReason.noSuitableRouteForCategory.rawValue: event = .noSuitableRoute
+            default: event = .changed
+            }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                events.routeChanged(event, previous: self.activeRoute) { self.readRoute(events) }
             }
         })
+        return events
     }
 
     /// Inactive includes Control Center and transient overlays. Only background
     /// ends engaged audio; a pending start still waits until the scene is active.
     func sceneChanged(_ activity: AudioActivity) {
+        if activity == .active {
+            let denied = AVAudioApplication.shared.recordPermission == .denied
+            if microphonePermissionDenied != denied {
+                microphonePermissionDenied = denied
+                if mode == .tuner && !denied && !starting && !running && mediaServicesAvailable {
+                    status = Self.tunerPrompt
+                }
+            }
+        }
         let engaged = running || starting || engine != nil || retiringEngine != nil
         let preserve = IOSAudioScenePolicy.preservesEngagedAudio(isBackground: activity == .background, engaged: engaged)
         if lifecycle.updateActivity(activity, runningCapture: preserve), engaged {
@@ -165,8 +194,11 @@ private final class IOSMetronomeRenderer: @unchecked Sendable {
         toneExternalOutput = false
         // Stop clears state and fences pending session calls. Its invalid lease
         // prevents all access to the now-orphaned engine, including retiring ones.
-        stop(message: available ? "Audio services reset. Tap Start to resume."
-                                : "Audio services unavailable. Wait, then tap Start.", immediately: true)
+        let message = available ? "Audio services reset. Tap \(startTitle) to resume."
+                                : "Audio services unavailable. Wait for audio services to return."
+        retiringEngine = nil
+        if stopping { status = message }
+        else { stop(message: message, immediately: true) }
         if available { audioObjects = IOSAudioObjectLifetime() }
     }
     func openSettings() {
@@ -181,7 +213,10 @@ private final class IOSMetronomeRenderer: @unchecked Sendable {
         reading = .silence
         pitchProcessor?.setConfiguration(.production(profile: selected))
     }
-    func changeMode() { stop(); status = "Ready"; route = "" }
+    func changeMode() {
+        let prompt = mode == .tuner ? Self.tunerPrompt : "Ready"
+        stop(message: mediaServicesAvailable ? prompt : "Audio services unavailable.")
+    }
     func updateFrequency() {
         guard mode == .tone else { return }
         guard ToneOutputPolicy.permits(frequency) else {
@@ -195,15 +230,17 @@ private final class IOSMetronomeRenderer: @unchecked Sendable {
         renderer?.frequency.store(frequency.bitPattern, ordering: .relaxed)
     }
     func updateMetronome() {
-        if !running { displayedBeatsPerBar = beatsPerBar }
+        if !running && beat.beatsPerBar != beatsPerBar {
+            beat = BeatDisplay(beatsPerBar: beatsPerBar)
+        }
         metronomeRenderer?.bpm.store(bpm.bitPattern, ordering: .relaxed)
         metronomeRenderer?.beatsPerBar.store(beatsPerBar, ordering: .relaxed)
         metronomeRenderer?.accentFirst.store(accentFirstBeat, ordering: .relaxed)
     }
     func start() {
-        guard !starting, !running else { return }
+        guard !starting, !running, !stopping else { return }
         guard mediaServicesAvailable, audioObjects.isValid else {
-            status = "Audio services unavailable. Wait, then tap Start."
+            status = "Audio services unavailable. Wait for audio services to return."
             return
         }
         guard lifecycle.activity == .active else {
@@ -212,6 +249,7 @@ private final class IOSMetronomeRenderer: @unchecked Sendable {
         }
         starting = true
         let token = lifecycle.beginStart()
+        let events = observeSession()
         let selectedMode = mode
         let objects = audioObjects
         status = selectedMode == .tuner ? "Requesting microphone…" : "Selecting audio route…"
@@ -219,6 +257,7 @@ private final class IOSMetronomeRenderer: @unchecked Sendable {
             await lifecycle.waitForShutdown()
             guard await lifecycle.waitForForeground(token: token), token == generation, objects.isValid else { return }
             let session = AVAudioSession.sharedInstance()
+            guard events.isCurrent else { return }
             do {
                 if selectedMode == .tuner {
                     lifecycle.beginPrompt(token: token)
@@ -226,9 +265,11 @@ private final class IOSMetronomeRenderer: @unchecked Sendable {
                     switch lifecycle.finishPermission(token: token, granted: permitted) {
                     case .cancelled: return
                     case .denied:
+                        sessionObservers = nil
+                        sessionEvents = nil
                         starting = false
                         microphonePermissionDenied = true
-                        status = "Microphone access is off. Open Settings and allow Microphone, then tap Start."
+                        status = "Microphone access is off. Allow microphone access in Settings, then tap Listen."
                         return
                     case .granted:
                         microphonePermissionDenied = false
@@ -250,19 +291,16 @@ private final class IOSMetronomeRenderer: @unchecked Sendable {
                 guard activated else { throw AudioFailure.noRoute }
                 sessionActive = true
                 guard await lifecycle.waitForForeground(token: token), token == generation, objects.isValid else { return }
-                if selectedMode == .tone {
-                    let external = hasExternalToneOutput(session)
-                    guard token == generation, objects.isValid else { return }
-                    toneExternalOutput = external
-                    guard ToneOutputPolicy.permits(frequency) else {
-                        throw AudioFailure.invalidToneFrequency
-                    }
+                if selectedMode == .tone && !ToneOutputPolicy.permits(frequency) {
+                    throw AudioFailure.invalidToneFrequency
                 }
+                events.beginGraphChange()
+                defer { events.endGraphChange() }
                 let audio = AVAudioEngine()
                 guard token == generation, objects.isValid else { return }
                 engine = audio
                 if selectedMode == .tuner {
-                    let format = try liveInputFormat(audio)
+                    let format = try liveInputFormat(audio, token: token)
                     guard token == generation, objects.isValid else { return }
                     try installTunerTap(audio, format: format, token: token, largerTapAttempted: false)
                 } else {
@@ -314,14 +352,11 @@ private final class IOSMetronomeRenderer: @unchecked Sendable {
                 guard token == generation, objects.isValid else { return }
                 try audio.start()
                 guard token == generation, objects.isValid else { return }
+                guard let currentRoute = readRoute(events) else { return }
+                activeRoute = currentRoute
                 running = true
                 starting = false
                 status = selectedMode == .tuner ? "Listening" : "Playing"
-                updateRoute()
-                guard token == generation, objects.isValid else { return }
-                let currentRoute = routeState()
-                guard token == generation, objects.isValid else { return }
-                activeRoute = currentRoute
                 if let metronomeRenderer { followBeats(metronomeRenderer, token: token) }
             } catch {
                 guard token == generation, objects.isValid else { return }
@@ -332,19 +367,24 @@ private final class IOSMetronomeRenderer: @unchecked Sendable {
     }
 
     func stop(message: String = "Stopped", immediately: Bool = false) {
+        guard !stopping else { return }
+        let objects = audioObjects
+        stopping = true
+        defer { stopping = false }
         lifecycle.cancelStart()
+        sessionObservers = nil
+        sessionEvents = nil
         starting = false
         running = false
         vocalDisplay.reset()
         reading = .silence
         beatUpdates?.cancel()
         beatUpdates = nil
-        beatIndex = nil
-        beatFlash = false
-        displayedBeatsPerBar = beatsPerBar
+        beat = BeatDisplay(beatsPerBar: beatsPerBar)
         status = message
         activeRoute = nil
-        let objects = audioObjects
+        route = ""
+        toneExternalOutput = false
         if !objects.isValid { retiringEngine = nil }
         // A second stop during a fade may stop only a still-valid engine.
         if immediately { objects.performIfValid { retiringEngine?.stop() } }
@@ -393,13 +433,13 @@ private final class IOSMetronomeRenderer: @unchecked Sendable {
             }
         }
     }
-    private func liveInputFormat(_ audio: AVAudioEngine) throws -> AVAudioFormat {
+    private func liveInputFormat(_ audio: AVAudioEngine, token: Int) throws -> AVAudioFormat {
         let objects = audioObjects
-        guard objects.isValid else { throw CancellationError() }
+        guard token == generation, objects.isValid else { throw CancellationError() }
         let input = audio.inputNode
-        guard objects.isValid else { throw CancellationError() }
+        guard token == generation, objects.isValid else { throw CancellationError() }
         let format = input.outputFormat(forBus: 0)
-        guard objects.isValid else { throw CancellationError() }
+        guard token == generation, objects.isValid else { throw CancellationError() }
         guard format.sampleRate.isFinite, (8000...192000).contains(format.sampleRate), format.channelCount > 0 else { throw AudioFailure.noMicrophone }
         return format
     }
@@ -428,39 +468,41 @@ private final class IOSMetronomeRenderer: @unchecked Sendable {
                     }
                 }
         }
+        // A reentrant cancellation still needs to remove the installed tap.
+        if objects.isValid { inputTapped = true }
         guard token == generation, objects.isValid else { throw CancellationError() }
-        inputTapped = true
     }
     private func recoverCaptureTiming(_ action: CaptureTimingAction, token: Int, serial: UInt64) {
         guard generation == token, captureSerial == serial, running, mode == .tuner, audioObjects.isValid else { return }
         guard case .retryLargerTap = action else {
-            stop(message: "Microphone timing unavailable. Tap Start to retry.", immediately: true)
+            stop(message: "Microphone timing unavailable. Tap Listen to retry.", immediately: true)
             return
         }
         vocalDisplay.reset()
         reading = .unclear
         let objects = audioObjects
-        let currentRoute = routeState()
-        guard token == generation, objects.isValid else { return }
+        guard let events = sessionEvents, let currentRoute = readRoute(events) else { return }
         guard let audio = engine, activeRoute == currentRoute else {
-            stop(message: "Microphone route changed. Tap Start to resume.", immediately: true)
+            stop(message: "Microphone route changed. Tap Listen to resume.", immediately: true)
             return
         }
         // Snapshot and validate while hardware is live. A stopped input-node
         // format may be unavailable; replacement uses this captured format.
         // Check again after each audio call in case it delivers a reset itself.
         do {
+            events.beginGraphChange()
+            defer { events.endGraphChange() }
             guard token == generation, objects.isValid else { return }
-            let format = try liveInputFormat(audio)
+            let format = try liveInputFormat(audio, token: token)
             guard token == generation, objects.isValid else { return }
             audio.stop()
             guard token == generation, objects.isValid else { return }
             if inputTapped {
                 let input = audio.inputNode
                 guard token == generation, objects.isValid else { return }
+                inputTapped = false
                 input.removeTap(onBus: 0)
                 guard token == generation, objects.isValid else { return }
-                inputTapped = false
             }
             pitchProcessor = nil
             try installTunerTap(audio, format: format, token: token, largerTapAttempted: true)
@@ -479,18 +521,19 @@ private final class IOSMetronomeRenderer: @unchecked Sendable {
     private func followBeats(_ render: IOSMetronomeRenderer, token: Int) {
         beatUpdates = Task { [weak self] in
             var lastSnapshot: UInt64 = 0
-            var lastBeatTime: UInt64 = 0
+            var lastBeatTime = ContinuousClock.now
             while !Task.isCancelled {
                 guard let self, self.running, self.generation == token else { return }
-                let now = DispatchTime.now().uptimeNanoseconds
                 let snapshot = render.beatState.load(ordering: .acquiring)
-                if snapshot != 0 && snapshot != lastSnapshot {
-                    lastSnapshot = snapshot
-                    lastBeatTime = now
-                    self.displayedBeatsPerBar = Int((snapshot >> 8) & 255)
-                    self.beatIndex = Int(snapshot & 255) - 1
+                if snapshot != 0 {
+                    let now = ContinuousClock.now
+                    if snapshot != lastSnapshot {
+                        lastSnapshot = snapshot
+                        lastBeatTime = now
+                    }
+                    let display = BeatDisplay(snapshot: snapshot, elapsed: now - lastBeatTime)
+                    if self.beat != display { self.beat = display }
                 }
-                self.beatFlash = lastSnapshot != 0 && now - lastBeatTime < 120_000_000
                 try? await Task.sleep(for: .milliseconds(33))
             }
         }
@@ -521,18 +564,26 @@ private final class IOSMetronomeRenderer: @unchecked Sendable {
             }
         }
     }
-    private func routeState() -> AudioRouteState {
+    /// Read one route description for both the UI and route comparison. A
+    /// synchronous reset or cancellation must not publish stale route metadata.
+    private func readRoute(_ events: IOSAudioSessionEvents) -> AudioRouteState? {
+        guard events.isCurrent else { return nil }
         let session = AVAudioSession.sharedInstance()
-        return AudioRouteState(inputIDs: session.currentRoute.inputs.map(\.uid),
-                               outputIDs: session.currentRoute.outputs.map(\.uid),
-                               sampleRate: session.sampleRate,
-                               inputChannels: session.inputNumberOfChannels,
-                               outputChannels: session.outputNumberOfChannels)
-    }
-    private func updateRoute() {
-        let session = AVAudioSession.sharedInstance()
-        if mode == .tone { toneExternalOutput = hasExternalToneOutput(session) }
-        let ports = mode == .tuner ? session.currentRoute.inputs : session.currentRoute.outputs
+        guard events.isCurrent else { return nil }
+        let current = session.currentRoute
+        guard events.isCurrent else { return nil }
+        let rate = session.sampleRate
+        guard events.isCurrent else { return nil }
+        let inputs = session.inputNumberOfChannels
+        guard events.isCurrent else { return nil }
+        let outputs = session.outputNumberOfChannels
+        guard events.isCurrent else { return nil }
+        if mode == .tone {
+            toneExternalOutput = !current.outputs.isEmpty && current.outputs.allSatisfy {
+                $0.portType != .builtInSpeaker && $0.portType != .builtInReceiver
+            }
+        }
+        let ports = mode == .tuner ? current.inputs : current.outputs
         route = ports.map {
             guard $0.portType == .builtInSpeaker else { return $0.portName }
             #if targetEnvironment(simulator)
@@ -541,15 +592,14 @@ private final class IOSMetronomeRenderer: @unchecked Sendable {
             return UIDevice.current.userInterfaceIdiom == .pad ? "iPad speaker" : "iPhone speaker"
             #endif
         }.joined(separator: ", ")
-    }
-    private func hasExternalToneOutput(_ session: AVAudioSession) -> Bool {
-        return !session.currentRoute.outputs.isEmpty && session.currentRoute.outputs.allSatisfy { $0.portType != .builtInSpeaker && $0.portType != .builtInReceiver }
+        return AudioRouteState(inputIDs: current.inputs.map(\.uid), outputIDs: current.outputs.map(\.uid),
+                               sampleRate: rate, inputChannels: inputs, outputChannels: outputs)
     }
     private enum AudioFailure: LocalizedError {
         case noRoute, noMicrophone, invalidToneFrequency, unsupportedToneForRoute
         var errorDescription: String? {
             switch self {
-            case .noRoute: "No audio output available. Check the audio route, then tap Start."
+            case .noRoute: "No audio output available. Check the audio route and try again."
             case .noMicrophone: "Microphone unavailable. Try again when other audio has stopped."
             case .invalidToneFrequency: ToneOutputPolicy.frequencyGuidance
             case .unsupportedToneForRoute: "This audio route cannot generate the selected frequency. Choose a lower frequency or another output."

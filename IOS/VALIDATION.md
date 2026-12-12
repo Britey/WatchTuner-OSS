@@ -1,15 +1,46 @@
 # iOS validation
 
-## Portable checks
+Run the commands below from the repository root.
 
-`python3 Scripts/check-ios-project.py` checks the project object graph, source inventory, resources, Info.plist, shared scheme, icon, bundled Pitchy license, and deterministic regeneration. It verifies that the iOS generator leaves Watch build files alone. If Swift 6 is available, the script also parses iOS Swift syntax and runs standalone tone-input and audio-lifetime checks. Tone-input cases cover locales and frequency bounds. Audio-lifetime scenarios use offline spy closures to detect access to invalidated audio objects during shutdown.
+## Project and host checks
 
-`python3 Scripts/check-portable-core.py` runs applicable shared-core tests using a test-only scalar dot-product shim on Linux. It excludes the AVFAudio-dependent `ProductionPipelineTests.swift`. The new integration tests generate synthetic PCM to cover profiles, sample rates, tap sizes, and resets between sessions. The activity tests exercise cancelled permission requests and shutdown ordering.
+```sh
+python3 Scripts/check-ios-project.py
+python3 Scripts/audit-pitch-dependencies.py
+python3 Scripts/test-audit-pitch-dependencies.py
+swift test --scratch-path .build/DSPBuild --configuration release --jobs 2
+```
 
-## Xcode and device checks
+The project check regenerates the iOS project and verifies deterministic output, Watch isolation, app and UI test source membership, production flags, the shared scheme, microphone prompt, icon and bundled Pitchy license. After an intentional change to the generator or source inventory, run `python3 Scripts/generate-ios-project.py` and review both generated files.
 
-- Build and run the shared iOS scheme with Xcode. Verify icon appearance, portrait and landscape layouts, large Dynamic Type, and VoiceOver.
-- Exercise microphone permission, foreground inactivity, app backgrounding, rapid start/stop, interruptions, media-services reset, and route changes.
-- Check pitch accuracy, audio and visual metronome timing, playback frequency and audibility, latency, and battery and thermal behavior on representative devices.
+With Swift 6, the project check also parses Swift syntax and runs offline checks for localized frequency entry, tuning direction, tap tempo, beat phase and visual transitions. Audio scenarios exercise startup route loss, expected category changes, stale notifications, nested callbacks, inactivity, cancellation, late activation and media-service resets. These checks use controlled callbacks without opening an audio device.
 
-The portable checks do not typecheck Apple APIs or exercise an Apple audio engine, microphone, speaker, or accelerator.
+The dependency audit checks both production projects. Its Mach-O fixture tests require a Mac with Xcode. To inspect a built app, pass `--bundle` and the path to its `.app` directory to the audit. The release SwiftPM suite requires macOS 15 or later and includes the [three known vocal regressions](../VALIDATION.md#known-failing-tests).
+
+On Linux with Swift 6, run `python3 Scripts/check-ios-project.py` and `python3 Scripts/check-portable-core.py`. The portable core uses a test-only scalar dot product and excludes the AVFAudio-dependent production pipeline tests. These checks cannot typecheck Apple APIs or establish audio performance.
+
+## Unsigned builds and simulator tests
+
+```sh
+xcodebuild -project WatchTunerIOS.xcodeproj -scheme WatchTunerIOS -configuration Release \
+  -destination 'generic/platform=iOS' -derivedDataPath .build/IOSDevice -jobs 2 CODE_SIGNING_ALLOWED=NO build
+xcodebuild -project WatchTunerIOS.xcodeproj -scheme WatchTunerIOS -configuration Debug \
+  -destination 'generic/platform=iOS Simulator' -derivedDataPath .build/IOSSimulator -jobs 2 \
+  CODE_SIGNING_ALLOWED=NO build-for-testing
+```
+
+In Xcode, select an iPhone or iPad simulator and choose **Product → Test**. To use the prebuilt products instead, set `SIMULATOR_UDID` to the selected simulator’s identifier and run
+
+```sh
+xcodebuild test-without-building -xctestrun .build/IOSSimulator/Build/Products/WatchTunerIOS_*.xctestrun \
+  -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" -parallel-testing-enabled NO -jobs 2
+```
+
+Use a clean build directory with one matching manifest. The UI suite checks the idle tuner, profile persistence, dismissing an unchanged frequency, fractional tone entry, invalid drafts, tap tempo, explicit playback and mode changes. It never starts microphone capture. The simulator runs the playback engine and beat clock with muted output.
+
+## Physical iPhone and iPad checklist
+
+- Check portrait and landscape layouts, large Dynamic Type and VoiceOver. Verify spoken tuning direction and fractional tone values.
+- Deny microphone access, enable it in Settings and return. Verify that audio waits for **Listen**. Try silence, clipping and profile changes while listening.
+- Test rapid cancellation, Control Center, backgrounding, interruptions, media-service recovery and headphone disconnection during startup and playback. Confirm that playback never resumes by itself.
+- Compare measured pitch and generated tones with a trusted reference. Check low-frequency audibility, Bluetooth latency, click timing, visual alignment, battery use and thermals. Synthetic signals and muted simulator runs cannot validate microphone accuracy, speaker response or hardware timing.

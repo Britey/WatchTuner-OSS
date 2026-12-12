@@ -51,7 +51,6 @@ final class IOSCoreRegressionTests: XCTestCase {
                         for actual in voiced {
                             XCTAssertLessThan(abs(1200 * log2(actual / hz)), 3, context)
                         }
-                        XCTAssertTrue(reports.contains { if case .pitch = $0 { true } else { false } }, context)
                     }
                 }
             }

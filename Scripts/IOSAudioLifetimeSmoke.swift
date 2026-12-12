@@ -15,11 +15,14 @@ struct IOSAudioLifetimeSmoke {
     @MainActor
     static func main() async {
         await sceneTransitions()
+        startupAndRestartNotifications()
+        reentrantNotifications()
+        await cancelledActivation()
         await ordinaryShutdown()
         await resetBeforeQueuedCleanup()
         await resetDuringFade()
         await resetDuringActivationStillFencesRestart()
-        print("PASS: 5 iOS audio lifetime scenarios; inactive/background, normal cleanup, reset before/during fade, pending activation fencing")
+        print("PASS: iOS startup loss, stale and nested notifications, inactivity, shutdown, media reset and activation ordering")
     }
 
     @MainActor
@@ -50,6 +53,126 @@ struct IOSAudioLifetimeSmoke {
         let oldStart = await lifecycle.waitForForeground(token: token)
         precondition(!oldStart, "Background must cancel the old Start")
         precondition(!IOSAudioScenePolicy.preservesEngagedAudio(isBackground: false, engaged: false))
+    }
+
+    @MainActor
+    private static func startupAndRestartNotifications() {
+        let lifecycle = AudioLifecycle()
+        let objects = IOSAudioObjectLifetime()
+        let route = AudioRouteState(inputIDs: [], outputIDs: ["speaker"], sampleRate: 48000)
+        let other = AudioRouteState(inputIDs: [], outputIDs: ["headphones"], sampleRate: 48000)
+        var reasons: [IOSAudioSessionEvents.StopReason] = []
+        func start() -> IOSAudioSessionEvents {
+            _ = lifecycle.beginStart()
+            return IOSAudioSessionEvents(lifecycle: lifecycle, objects: objects) { reason in
+                lifecycle.cancelStart()
+                reasons.append(reason)
+            }
+        }
+        for loss in [AudioRouteEvent.lostDevice, .noSuitableRoute] {
+            let pending = start()
+            let token = lifecycle.generation
+            lifecycle.beginPrompt(token: token)
+            pending.routeChanged(.changed, previous: nil) { preconditionFailure("Read route during category change") }
+            precondition(pending.isCurrent)
+            pending.routeChanged(loss, previous: nil) { preconditionFailure("Missing route must cancel directly") }
+            precondition(!pending.isCurrent && reasons == [.route])
+            precondition(lifecycle.finishPermission(token: token, granted: true) == .cancelled)
+            reasons.removeAll()
+
+            let fresh = start()
+            pending.routeChanged(loss, previous: route) { preconditionFailure("Stale route read") }
+            pending.configurationChanged { preconditionFailure("Stale engine read") }
+            pending.interruptionBegan()
+            fresh.routeChanged(.changed, previous: route) { route }
+            fresh.configurationChanged { false }
+            precondition(fresh.isCurrent && reasons.isEmpty)
+            fresh.routeChanged(.changed, previous: route) { other }
+            precondition(reasons == [.route])
+            reasons.removeAll()
+        }
+        start().configurationChanged { true }
+        start().interruptionBegan()
+        precondition(reasons == [.configuration, .interruption])
+    }
+
+    @MainActor
+    private static func reentrantNotifications() {
+        let lifecycle = AudioLifecycle()
+        let objects = IOSAudioObjectLifetime()
+        var stops = 0
+        let events = IOSAudioSessionEvents(lifecycle: lifecycle, objects: objects) { _ in
+            stops += 1
+            lifecycle.cancelStart()
+        }
+        events.beginGraphChange()
+        events.configurationChanged { preconditionFailure("Queried deliberately stopped engine") }
+        precondition(events.isCurrent)
+        events.routeChanged(.lostDevice, previous: nil) { nil }
+        events.interruptionBegan()
+        precondition(!events.isCurrent && stops == 0, "Teardown reentered a graph operation")
+        events.endGraphChange()
+        precondition(stops == 1)
+
+        let superseded = IOSAudioSessionEvents(lifecycle: lifecycle, objects: objects) { _ in
+            preconditionFailure("Deferred stop cancelled a newer session")
+        }
+        superseded.beginGraphChange()
+        superseded.interruptionBegan()
+        _ = lifecycle.beginStart()
+        superseded.endGraphChange()
+
+        let nested = IOSAudioSessionEvents(lifecycle: lifecycle, objects: objects) { reason in
+            precondition(reason == .interruption)
+            stops += 1
+            lifecycle.cancelStart()
+        }
+        nested.configurationChanged {
+            nested.interruptionBegan()
+            precondition(stops == 1, "Stopped while querying the engine")
+            return true
+        }
+        precondition(stops == 2, "Nested events must cause exactly one stop")
+
+        let reset = IOSAudioSessionEvents(lifecycle: lifecycle, objects: objects) { _ in
+            preconditionFailure("Media reset supersedes deferred graph cleanup")
+        }
+        reset.beginGraphChange()
+        reset.interruptionBegan()
+        objects.invalidate()
+        reset.endGraphChange()
+        reset.configurationChanged { preconditionFailure("Queried orphaned engine") }
+        precondition(!reset.isCurrent)
+    }
+
+    @MainActor
+    private static func cancelledActivation() async {
+        let lifecycle = AudioLifecycle(), objects = IOSAudioObjectLifetime()
+        let latch = LifetimeLatch()
+        var order: [String] = []
+        let events = IOSAudioSessionEvents(lifecycle: lifecycle, objects: objects) { _ in
+            lifecycle.cancelStart()
+            lifecycle.enqueueShutdown {
+                await objects.finishShutdown(wasActive: false, isRunning: { false }, isQuiet: { true },
+                    stop: {}, awaitActivation: {
+                        await latch.wait()
+                        order.append("late activation")
+                        return true
+                    }, deactivate: { order.append("deactivate") })
+            }
+        }
+        events.routeChanged(.noSuitableRoute, previous: nil) { nil }
+        await waitUntilEntered(latch)
+        let next = lifecycle.beginStart()
+        let restart = Task { @MainActor in
+            await lifecycle.waitForShutdown()
+            precondition(next == lifecycle.generation)
+            order.append("explicit restart")
+        }
+        events.interruptionBegan()
+        latch.release()
+        await restart.value
+        precondition(order == ["late activation", "deactivate", "explicit restart"])
     }
 
     @MainActor
