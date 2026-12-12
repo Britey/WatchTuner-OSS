@@ -12,6 +12,90 @@ import XCTest
         XCTAssertTrue(button.isHittable); button.tap()
         XCTAssertTrue(app.buttons["profile-Vocals"].waitForExistence(timeout: 5))
     }
+    func testConcertPitchOnSmallScreenPersistsAndResets() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--synthetic-tuner"]
+        app.launch()
+        let reading = app.descendants(matching: .any).matching(identifier: "tuner-reading").firstMatch
+        let settings = app.buttons["profile-settings"]
+        let footer = app.buttons["audio-toggle"]
+        let reference = app.staticTexts["concert-pitch"]
+        let plus = app.buttons["Increase A4"]
+        let minus = app.buttons["Decrease A4"]
+        let reset = app.buttons["reset-concert-pitch"]
+        func attach(_ name: String) {
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = name
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        func checkMain(_ title: String) {
+            XCTAssertTrue(settings.isHittable)
+            XCTAssertTrue(footer.isHittable)
+            XCTAssertEqual(footer.label, title)
+            XCTAssertLessThanOrEqual(reading.frame.maxY, footer.frame.minY - 1)
+            XCTAssertLessThanOrEqual(settings.frame.maxY, reading.frame.midY)
+            XCTAssertGreaterThanOrEqual(reading.frame.minX, app.frame.minX)
+            XCTAssertLessThanOrEqual(reading.frame.maxX, app.frame.maxX)
+        }
+        func revealReference() {
+            openProfiles(app)
+            for _ in 0..<5 {
+                if plus.isHittable && reset.isHittable { break }
+                app.swipeUp()
+            }
+            XCTAssertTrue(reset.isHittable)
+            for button in [minus, plus] {
+                XCTAssertTrue(button.isHittable)
+                XCTAssertGreaterThanOrEqual(button.frame.width, 44)
+                XCTAssertGreaterThanOrEqual(button.frame.height, 44)
+                XCTAssertGreaterThanOrEqual(button.frame.minX, app.frame.minX)
+                XCTAssertLessThanOrEqual(button.frame.maxX, app.frame.maxX)
+            }
+            XCTAssertLessThanOrEqual(minus.frame.maxX, reference.frame.minX)
+            XCTAssertLessThanOrEqual(reference.frame.maxX, plus.frame.minX)
+        }
+        XCTAssertTrue(reading.waitForExistence(timeout: 10))
+        let profile = settings.value as? String
+        checkMain("Start")
+        attach("Tuner at A440")
+        revealReference()
+        XCTAssertEqual(reference.value as? String, "440")
+        minus.tap()
+        XCTAssertEqual(reference.value as? String, "439")
+        plus.tap()
+        plus.tap()
+        XCTAssertEqual(reference.value as? String, "441")
+        attach("Concert pitch adjustment at A441")
+        dismissProfiles(app)
+        app.terminate()
+        app.launch()
+        revealReference()
+        XCTAssertEqual(reference.value as? String, "441")
+        dismissProfiles(app)
+        XCTAssertEqual(settings.value as? String, profile)
+        footer.tap()
+        let pitch = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value BEGINSWITH %@", "220."), object: reading)
+        XCTAssertEqual(XCTWaiter.wait(for: [pitch], timeout: 10), .completed)
+        checkMain("Stop")
+        XCTAssertTrue(reading.label.contains("220.50"), reading.label)
+        attach("Running tuner at A441")
+        revealReference()
+        reset.tap()
+        XCTAssertEqual(reference.value as? String, "440")
+        dismissProfiles(app)
+        checkMain("Stop")
+        footer.tap()
+        XCTAssertTrue(app.buttons["Start"].waitForExistence(timeout: 5))
+        app.buttons["Metronome"].tap()
+        let tempo = app.staticTexts["bpm-value"]
+        let bar = app.staticTexts["bar-value"]
+        XCTAssertLessThanOrEqual(tempo.frame.maxX, app.buttons["Increase tempo"].frame.minX)
+        XCTAssertLessThanOrEqual(bar.frame.maxX, app.buttons["More beats per bar"].frame.minX)
+        XCTAssertLessThanOrEqual(app.staticTexts["beat-value"].frame.maxY, footer.frame.minY - 6)
+        attach("Metronome controls and beat")
+    }
+
     func testProfileLongPressSelectionPersistenceAndAlternateEntry() {
         let app = XCUIApplication()
         app.launchArguments = ["-tunerProfile", "Vocals", "-pitchAlgorithm", "Current"]
@@ -375,6 +459,11 @@ import XCTest
         XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 5), .completed)
         if !app.staticTexts["frequency-value"].isHittable { app.swipeDown() }
         XCTAssertEqual(app.staticTexts["frequency-value"].value as? String, "1000")
+        let value = app.staticTexts["frequency-value"]
+        XCTAssertEqual(value.label, "Tone frequency in hertz")
+        XCTAssertGreaterThanOrEqual(value.frame.minX, app.buttons["Decrease frequency"].frame.maxX)
+        XCTAssertLessThanOrEqual(value.frame.maxX, app.buttons["Increase frequency"].frame.minX)
+        XCTAssertLessThanOrEqual(value.frame.maxY, app.buttons["audio-toggle"].frame.minY)
         XCTAssertTrue(app.buttons["Start"].isHittable)
         let tone = XCTAttachment(screenshot: app.screenshot())
         tone.name = "Tone 1000 Hz"; tone.lifetime = .keepAlways; add(tone)

@@ -3,6 +3,8 @@ import UIKit
 
 struct ContentView: View {
     @StateObject private var audio = IOSAudioController()
+    @AppStorage(ConcertPitch.key) private var storedA4 = ConcertPitch.standard
+    private var a4Hz: Int { ConcertPitch.validated(storedA4) }
     @State private var settingsPresented = false
     @State private var guitarTarget: GuitarString?
     @State private var tonePitchClass: Int?
@@ -63,6 +65,11 @@ struct ContentView: View {
             audio.changeMode()
         }
         .onChange(of: audio.profile) { guitarTarget = nil }
+        .onChange(of: a4Hz) {
+            if let tonePitchClass {
+                selectNote(tonePitchClass)
+            }
+        }
         .onChange(of: audio.frequency) { audio.updateFrequency() }
         .onChange(of: frequencyFocused) {
             if !frequencyFocused && audio.mode == .tone && frequencyDraft != nil { _ = applyFrequency() }
@@ -146,7 +153,8 @@ struct ContentView: View {
                     .foregroundStyle(TuningDirection(cents: note.cents) == .inTune ? Color.mint : .primary)
                     .accessibilityHidden(true)
             }
-            Text("A4 = 440 Hz")
+            Text("A4 = \(a4Hz) Hz")
+                .accessibilityIdentifier("tuner-reference")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -157,7 +165,7 @@ struct ContentView: View {
 
     private var measurement: TunerMeasurement? {
         guard audio.running, case let .pitch(hz, _) = audio.reading else { return nil }
-        return TunerMeasurement(hz: hz, target: guitarTarget)
+        return TunerMeasurement(hz: hz, target: guitarTarget, a4Hz: a4Hz)
     }
 
     private var pitchAccessibilityValue: String {
@@ -304,7 +312,7 @@ struct ContentView: View {
     }
 
     private func selectNote(_ index: Int) {
-        setFrequency(ToneNote.frequency(pitchClass: index, octave: toneOctave), pitchClass: index)
+        setFrequency(ToneNote.frequency(pitchClass: index, octave: toneOctave, a4Hz: a4Hz), pitchClass: index)
     }
 
     private func setFrequency(_ value: Double, pitchClass: Int? = nil) {
@@ -496,8 +504,17 @@ struct ContentView: View {
                     Text(audio.profile.guidance).font(.footnote).foregroundStyle(.secondary)
                 }
                 Section("Reference") {
-                    LabeledContent("Concert pitch", value: "A4 = 440 Hz")
-                    Text("Equal-tempered note references. Your profile is saved automatically.")
+                    Stepper("A4 = \(a4Hz) Hz", value: Binding(get: { a4Hz }, set: { storedA4 = $0 }),
+                            in: ConcertPitch.range)
+                        .accessibilityIdentifier("concert-pitch")
+                    HStack {
+                        ForEach([432, 440, 442], id: \.self) { value in
+                            Button("\(value) Hz") { storedA4 = value }
+                                .buttonStyle(.bordered)
+                                .accessibilityIdentifier("reference-\(value)")
+                        }
+                    }
+                    Text("Concert pitch sets the tuning reference and named tones. Fixed Hz stays unchanged. This device remembers your reference and profile.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 Section("About") {

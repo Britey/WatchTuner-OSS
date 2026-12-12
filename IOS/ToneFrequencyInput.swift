@@ -29,8 +29,8 @@ enum ToneFrequencyInput {
 enum ToneNote {
     static let octaves = 1...7
 
-    static func frequency(pitchClass: Int, octave: Int) -> Double {
-        let hz = MusicalNote.frequency(midi: (octave + 1) * 12 + pitchClass)
+    static func frequency(pitchClass: Int, octave: Int, a4Hz: Int = ConcertPitch.standard) -> Double {
+        let hz = MusicalNote.frequency(midi: (octave + 1) * 12 + pitchClass, a4Hz: Double(a4Hz))
         return (hz * 100).rounded() / 100
     }
 }

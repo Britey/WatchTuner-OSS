@@ -12,6 +12,16 @@ struct IOSToneInputSmoke {
                 precondition(MusicalNote(frequency: hz)?.name == "\(MusicalNote.pitchClasses[index])\(octave)")
             }
         }
+        for reference in ConcertPitch.range {
+            for octave in ToneNote.octaves {
+                for index in MusicalNote.pitchClasses.indices {
+                    let hz = ToneNote.frequency(pitchClass: index, octave: octave, a4Hz: reference)
+                    precondition(ToneOutputPolicy.permits(hz))
+                    let note = MusicalNote(frequency: hz, a4Hz: Double(reference))!
+                    precondition(note.midi == 12 * (1 + octave) + index && abs(note.cents) < 0.3)
+                }
+            }
+        }
         print("PASS: chromatic tone range and note round-trips")
         var checks = 0
         for identifier in ["en_US", "fr_FR", "de_DE", "ar_EG", "fa_IR", "bn_BD"] {

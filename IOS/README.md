@@ -6,11 +6,17 @@ Watch Tuner runs independently on iPhone and iPad with iOS 18 or later. Open `Wa
 
 Tap **Listen**, allow microphone access and sing one note or play one string or key. Choose **Vocals** (the default), **Piano** or **Guitar** in Settings. The app remembers your profile.
 
-The display shows the measured frequency, nearest equal-tempered note, reference frequency and deviation in cents. Concert pitch is fixed at A4 = 440 Hz. **In tune** means less than five cents from the reference in either direction. At five cents or more, **Flat** means below the reference and **Sharp** means above it. VoiceOver reads the direction and cents with the note.
+The display shows the measured frequency, nearest equal-tempered note, reference frequency and deviation in cents. Concert pitch starts at A4 = 440 Hz. **In tune** means less than five cents from the reference in either direction. At five cents or more, **Flat** means below the reference and **Sharp** means above it. VoiceOver reads the direction and cents with the note.
 
 With **Guitar**, leave **String** on **Auto** to follow the nearest note, or choose a standard open string from 6 (E2) to 1 (E4). The large note still shows what the tuner hears. The reference and cents now compare it with your target. Beyond ±50 cents, a warning replaces the meter. If the reading is about an octave off, check the string and pluck again before tightening. Changing profiles returns to Auto.
 
 Silence, uncertain pitch and overload clear the reading. If you denied microphone access, choose **Open microphone settings**, allow access and return to tap **Listen**. Tone and Metronome work without microphone access.
+
+## Concert pitch
+
+In **Settings → Reference**, set A4 from 415 to 466 Hz in 1 Hz steps, or select 432, 440 or 442 Hz. The equal-tempered note, cents, guitar targets and named tones follow this choice. A named tone already playing changes pitch. Entered Hz and Hz presets stay fixed. This setting has no effect on the microphone, detection range or measured Hz.
+
+The Watch has its own A4 control in Tuner settings. Each app saves the setting locally. Watch Tone always plays fixed Hz.
 
 ## Tone
 

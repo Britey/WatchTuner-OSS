@@ -7,6 +7,8 @@ import WatchKit
 
 struct ContentView: View {
     @StateObject private var audio = AudioController()
+    @AppStorage(ConcertPitch.key) private var storedA4 = ConcertPitch.standard
+    private var a4Hz: Int { ConcertPitch.validated(storedA4) }
     @State private var settingsPresented = false
     @State private var licensesVisible = false
     @State private var toneCrownPosition = 0.0
@@ -15,13 +17,13 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     var body: some View {
         ScrollView {
-            VStack(spacing: audio.mode == .metronome ? 0 : 5) {
+            VStack(spacing: audio.mode == .metronome || (narrowWatch && audio.mode == .tuner) ? 0 : 5) {
                 HStack(spacing: 4) {
                     ForEach(AudioController.Mode.allCases, id: \.self) { mode in
                         Button(mode.rawValue) { audio.mode = mode }
                             .buttonStyle(.plain)
-                            .font(.caption)
-                            .frame(maxWidth: .infinity).padding(.vertical, 5)
+                            .font(narrowWatch ? .system(size: 13, weight: .medium) : .caption)
+                            .frame(maxWidth: .infinity).padding(.vertical, narrowWatch ? 3 : 5)
                             .background(audio.mode == mode ? Color.accentColor.opacity(0.35) : Color.gray.opacity(0.15), in: Capsule())
                             .accessibilityAddTraits(audio.mode == mode ? .isSelected : [])
                             .accessibilityLabel(mode == .metronome ? "Metronome" : mode.rawValue)
@@ -42,8 +44,10 @@ struct ContentView: View {
                                     Image(systemName: "gearshape")
                                 }.font(.system(size: 8))
                             }.padding(.horizontal, 5)
+                            .frame(width: settingsWidth, height: 32)
+                            .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain).frame(width: 108, height: 32)
+                        .buttonStyle(.plain)
                         .background(.gray.opacity(0.12), in: RoundedRectangle(cornerRadius: 7))
                         .accessibilityIdentifier("profile-settings")
                         .accessibilityLabel("Tuner settings")
@@ -53,6 +57,7 @@ struct ContentView: View {
                 case .metronome: metronome
                 }
                 Text(audio.status).font(.caption2).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    .padding(.top, narrowWatch && audio.mode == .tuner ? 16 : 0)
                     .accessibilityIdentifier("audio-status")
                 if !audio.route.isEmpty {
                     Text(audio.route).font(.caption2).foregroundStyle(.secondary).multilineTextAlignment(.center)
@@ -69,7 +74,7 @@ struct ContentView: View {
             .frame(maxWidth: 140)
             .accessibilityIdentifier("audio-toggle")
             .background(audio.running ? Color.red.opacity(0.5) : Color.green.opacity(0.4), in: Capsule())
-            .padding(.horizontal, 24).padding(.top, 4).padding(.bottom, 12)
+            .padding(.horizontal, 24).padding(.top, 4).padding(.bottom, narrowWatch ? 8 : 12)
             .frame(maxWidth: .infinity)
             .background(.black)
         }
@@ -123,32 +128,83 @@ struct ContentView: View {
                 Text(audio.profile.guidance).font(.caption2).multilineTextAlignment(.center)
                 Text("One source at a time. Octave ambiguity remains possible.")
                     .font(.caption2).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                Button("Done") { settingsPresented = false }.accessibilityIdentifier("profiles-done")
                 Button("Open-source licenses") { licensesVisible.toggle() }
                 if licensesVisible {
                     Text(PitchAlgorithm.licenseNotice).font(.caption2)
                 }
+                // At the end of the scroll range all three rows stay reachable,
+                // even after a full-page swipe on a 40 mm display.
+                concertPitchSettings
+                Button("Done") { settingsPresented = false }
+                    .controlSize(.small)
+                    .accessibilityIdentifier("profiles-done")
             }.padding(.horizontal, 6)
         }
     }
 
+    private var concertPitchSettings: some View {
+        VStack(spacing: 4) {
+            Text("Concert pitch").font(.headline)
+            HStack(spacing: 2) {
+                Button { storedA4 = a4Hz - 1 } label: { adjustmentIcon("minus") }
+                    .disabled(a4Hz == ConcertPitch.range.lowerBound)
+                    .accessibilityLabel("Decrease A4")
+                Text("A4\n\(a4Hz) Hz")
+                    .font(.system(size: 14, weight: .medium).monospacedDigit())
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2).minimumScaleFactor(0.85)
+                    .frame(maxWidth: .infinity)
+                    .accessibilityIdentifier("concert-pitch")
+                    .accessibilityValue("\(a4Hz)")
+                Button { storedA4 = a4Hz + 1 } label: { adjustmentIcon("plus") }
+                    .disabled(a4Hz == ConcertPitch.range.upperBound)
+                    .accessibilityLabel("Increase A4")
+            }
+            .buttonStyle(.plain)
+            Button("Reset to 440 Hz") { storedA4 = ConcertPitch.standard }
+                .font(.caption)
+                .controlSize(.small)
+                .accessibilityIdentifier("reset-concert-pitch")
+        }
+    }
+
+    private var narrowWatch: Bool { WKInterfaceDevice.current().screenBounds.width < 180 }
     private var compactWatch: Bool { WKInterfaceDevice.current().screenBounds.height < 250 }
+    private var settingsWidth: CGFloat { narrowWatch ? 68 : 108 }
+
     private var tuner: some View {
         VStack(spacing: compactWatch ? 0 : 2) {
-            if case let .pitch(hz, _) = audio.reading, let note = MusicalNote(frequency: hz) {
-                Text(note.name).font(.system(size: compactWatch ? 20 : 26, weight: .semibold, design: .rounded))
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 8)
-                (Text(hz, format: .number.precision(.fractionLength(1))) + Text(" Hz")).font(.system(size: compactWatch ? 16 : 18))
+            if case let .pitch(hz, _) = audio.reading,
+               let note = MusicalNote(frequency: hz, a4Hz: Double(a4Hz)) {
+                if narrowWatch {
+                    compactHeader(note.name, detail: String(format: "%.1f Hz", hz))
+                } else {
+                    Text(note.name).font(.system(size: compactWatch ? 20 : 26, weight: .semibold, design: .rounded))
+                        .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading).padding(.leading, 8)
+                    (Text(hz, format: .number.precision(.fractionLength(1))) + Text(" Hz")).font(.system(size: compactWatch ? 16 : 18))
+                }
                 CentsMeter(cents: note.cents)
-                Text(String(format: "%+.0f cents", note.cents)).font(.system(size: 12))
-                Text(String(format: "Reference %.2f Hz", note.referenceHz)).font(.system(size: 10)).foregroundStyle(.secondary)
+                if narrowWatch {
+                    Text(String(format: "%+.0f ¢ · Ref %.2f Hz", note.cents, note.referenceHz))
+                        .font(.system(size: 12).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.85)
+                        .accessibilityLabel(String(format: "%+.0f cents, reference %.2f hertz", note.cents, note.referenceHz))
+                } else {
+                    Text(String(format: "%+.0f cents", note.cents)).font(.system(size: 12))
+                    Text(String(format: "Reference %.2f Hz", note.referenceHz)).font(.system(size: 10)).foregroundStyle(.secondary)
+                }
             } else {
-                Text("—").font(.system(size: compactWatch ? 20 : 26, weight: .semibold))
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 8)
-                Text("— Hz").font(.system(size: compactWatch ? 16 : 18))
+                if narrowWatch {
+                    compactHeader("A4 \(a4Hz)", detail: String(format: "%g–%g Hz", audio.profile.minimumHz, audio.profile.maximumHz))
+                } else {
+                    Text("—").font(.system(size: compactWatch ? 20 : 26, weight: .semibold))
+                        .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading).padding(.leading, 8)
+                    Text("— Hz").font(.system(size: compactWatch ? 16 : 18))
+                }
                 CentsMeter(cents: nil)
-                Text(signalLabel).font(.system(size: 12))
-                Text("A4 = 440 Hz • \(audio.profile.minimumHz, specifier: "%g")–\(audio.profile.maximumHz, specifier: "%g") Hz").font(.system(size: 10)).foregroundStyle(.secondary)
+                Text(signalLabel).font(.system(size: 12)).lineLimit(1).minimumScaleFactor(0.8)
+                if !narrowWatch {
+                    Text("A4 = \(a4Hz) Hz • \(audio.profile.minimumHz, specifier: "%g")–\(audio.profile.maximumHz, specifier: "%g") Hz").font(.system(size: 10)).foregroundStyle(.secondary)
+                }
             }
         }.accessibilityElement(children: .combine)
             .accessibilityIdentifier("tuner-reading")
@@ -157,6 +213,18 @@ struct ContentView: View {
                 return signalLabel
             }())
     }
+
+    // The settings button is a separate accessibility element in this reserved space.
+    private func compactHeader(_ title: String, detail: String) -> some View {
+        VStack(spacing: 0) {
+            Text(title).font(.system(size: 18, weight: .semibold, design: .rounded))
+            Text(detail).font(.system(size: 12).monospacedDigit())
+        }
+        .lineLimit(1).minimumScaleFactor(0.8)
+        .frame(maxWidth: .infinity, minHeight: 38)
+        .padding(.trailing, settingsWidth + 2)
+    }
+
     private var signalLabel: String {
         guard audio.running else { return "Tap Start to listen" }
         switch audio.reading {
@@ -168,14 +236,18 @@ struct ContentView: View {
     }
     private var generator: some View {
         VStack(spacing: 5) {
-            HStack(spacing: 5) {
+            HStack(spacing: narrowWatch ? 2 : 5) {
                 Button { changeToneFrequency(by: -1) } label: {
                     Image(systemName: "minus").font(.system(size: 22, weight: .semibold))
                         .frame(width: 44, height: 44).background(.gray.opacity(0.2), in: Circle())
                 }.accessibilityLabel("Decrease frequency")
-                Text("\(Int(audio.frequency)) Hz").font(.system(size: 18).monospacedDigit())
-                    .lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: .infinity, minHeight: 44)
+                (narrowWatch ? Text(verbatim: "\(Int(audio.frequency))\nHz") : Text("\(Int(audio.frequency)) Hz"))
+                    .font(.system(size: narrowWatch ? 16 : 18).monospacedDigit())
+                    .multilineTextAlignment(.center)
+                    .lineLimit(narrowWatch ? 2 : 1).minimumScaleFactor(0.7)
+                    .frame(maxWidth: .infinity, minHeight: 44)
                     .accessibilityIdentifier("frequency-value")
+                    .accessibilityLabel("Tone frequency in hertz")
                     .accessibilityValue(String(Int(audio.frequency)))
                     .focusable()
                     .focused($toneFrequencyFocused)
@@ -195,6 +267,7 @@ struct ContentView: View {
                 }
             }.buttonStyle(.plain).frame(height: 28)
             Text("Crown: 10 Hz • Buttons: ±1 Hz").font(.system(size: 9)).foregroundStyle(.secondary)
+                .padding(.top, narrowWatch ? 10 : 0)
             Text(audio.toneExternalOutput
                  ? "20–8000 Hz. Audibility depends on the connected device."
                  : "20–8000 Hz. " + ToneOutputPolicy.speakerGuidance)
@@ -227,13 +300,31 @@ struct ContentView: View {
         Image(systemName: name).font(.system(size: 22, weight: .semibold))
             .frame(width: 44, height: 44).background(.gray.opacity(0.2), in: Circle())
     }
+    private var beatDots: some View {
+        HStack(spacing: narrowWatch ? 2 : 5) {
+            ForEach(0..<audio.displayedBeatsPerBar, id: \.self) { beat in
+                Circle().fill(audio.beatIndex == beat && audio.beatFlash
+                              ? (beat == 0 && audio.accentFirstBeat ? Color.orange : Color.green)
+                              : Color.gray.opacity(0.35))
+                    .frame(width: narrowWatch ? 4 : 12, height: narrowWatch ? 4 : 12)
+            }
+        }.accessibilityHidden(true)
+    }
+    private var beatLabel: some View {
+        Text(audio.beatIndex.map { "Beat \($0 + 1)" } ?? "Ready")
+            .font(.system(size: 10)).accessibilityIdentifier("beat-value")
+            .accessibilityLabel(audio.beatIndex.map { "Beat \($0 + 1) of \(audio.displayedBeatsPerBar)" } ?? "Ready")
+            .accessibilityValue(String((audio.beatIndex ?? -1) + 1))
+    }
     private var metronome: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 5) {
+            HStack(spacing: narrowWatch ? 2 : 5) {
                 Button { audio.bpm = max(30, audio.bpm - 1) } label: { adjustmentIcon("minus") }
                     .accessibilityLabel("Decrease tempo")
-                Text("\(Int(audio.bpm)) BPM").font(.system(size: 18).monospacedDigit())
-                    .lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: .infinity, minHeight: 44)
+                Text(narrowWatch ? "\(Int(audio.bpm))\nBPM" : "\(Int(audio.bpm)) BPM")
+                    .font(.system(size: narrowWatch ? 16 : 18, weight: .medium).monospacedDigit())
+                    .multilineTextAlignment(.center)
+                    .lineLimit(narrowWatch ? 2 : 1).minimumScaleFactor(0.7).frame(maxWidth: .infinity, minHeight: 44)
                     .accessibilityIdentifier("bpm-value")
                     .accessibilityValue(String(Int(audio.bpm)))
                     .focusable()
@@ -242,30 +333,36 @@ struct ContentView: View {
                 Button { audio.bpm = min(240, audio.bpm + 1) } label: { adjustmentIcon("plus") }
                     .accessibilityLabel("Increase tempo")
             }.buttonStyle(.plain).frame(height: 44)
-            HStack(spacing: 5) {
+            HStack(spacing: narrowWatch ? 2 : 5) {
                 Button { audio.beatsPerBar = max(1, audio.beatsPerBar - 1) } label: { adjustmentIcon("minus") }
                     .accessibilityLabel("Fewer beats per bar")
-                Text("\(audio.beatsPerBar) beats/bar").font(.caption2)
-                    .lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: .infinity, minHeight: 44)
-                    .accessibilityIdentifier("bar-value")
-                    .accessibilityValue(String(audio.beatsPerBar))
+                if narrowWatch {
+                    VStack(spacing: 1) {
+                        Text(audio.beatsPerBar == 1 ? "1 beat" : "\(audio.beatsPerBar) beats")
+                            .font(.system(size: 13, weight: .medium))
+                            .accessibilityIdentifier("bar-value")
+                            .accessibilityLabel("Beats per bar")
+                            .accessibilityValue(String(audio.beatsPerBar))
+                        beatDots
+                        beatLabel
+                    }
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                } else {
+                    Text("\(audio.beatsPerBar) beats/bar").font(.caption2)
+                        .lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: .infinity, minHeight: 44)
+                        .accessibilityIdentifier("bar-value")
+                        .accessibilityValue(String(audio.beatsPerBar))
+                }
                 Button { audio.beatsPerBar = min(8, audio.beatsPerBar + 1) } label: { adjustmentIcon("plus") }
                     .accessibilityLabel("More beats per bar")
             }.buttonStyle(.plain).frame(height: 44)
-            HStack(spacing: 5) {
+            if !narrowWatch {
                 HStack(spacing: 5) {
-                    ForEach(0..<audio.displayedBeatsPerBar, id: \.self) { beat in
-                        Circle().fill(audio.beatIndex == beat && audio.beatFlash
-                                      ? (beat == 0 && audio.accentFirstBeat ? Color.orange : Color.green)
-                                      : Color.gray.opacity(0.35))
-                            .frame(width: 12, height: 12)
-                    }
-                }.accessibilityHidden(true)
-                Text(audio.beatIndex.map { "Beat \($0 + 1)" } ?? "Ready")
-                    .font(.system(size: 10)).accessibilityIdentifier("beat-value")
-                    .accessibilityLabel(audio.beatIndex.map { "Beat \($0 + 1) of \(audio.displayedBeatsPerBar)" } ?? "Ready")
-                    .accessibilityValue(String((audio.beatIndex ?? -1) + 1))
-            }.frame(height: 12)
+                    beatDots
+                    beatLabel
+                }.frame(height: 12)
+            }
             Toggle("Accent first beat", isOn: $audio.accentFirstBeat).font(.caption2)
                 .accessibilityIdentifier("accent-toggle")
             Text("Turn Crown • 30–240 BPM").font(.system(size: 10)).foregroundStyle(.secondary)

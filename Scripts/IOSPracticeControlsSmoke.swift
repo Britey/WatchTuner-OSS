@@ -8,6 +8,9 @@ struct IOSPracticeControlsSmoke {
         precondition(TuningDirection(cents: 4.99) == .inTune)
         precondition(TuningDirection(cents: 5) == .sharp)
 
+        let adjusted = TunerMeasurement(hz: 108, target: .a, a4Hz: 432)!
+        precondition(adjusted.detected.name == "A2" && adjusted.referenceHz == 108 && adjusted.cents == 0)
+        precondition(TunerMeasurement(hz: 110, target: .a, a4Hz: 442)!.cents < -5)
         let strings = GuitarString.allCases
         precondition(strings.map(\.rawValue) == [40, 45, 50, 55, 59, 64])
         for string in strings {
