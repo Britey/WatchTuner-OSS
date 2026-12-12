@@ -1,0 +1,123 @@
+import XCTest
+
+@MainActor
+final class WatchTunerIOSUITests: XCTestCase {
+    private func launch() -> XCUIApplication {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        XCTAssertTrue(app.buttons["audio-toggle"].waitForExistence(timeout: 10))
+        return app
+    }
+
+    private func select(_ mode: String, in app: XCUIApplication) {
+        app.segmentedControls["mode-picker"].buttons[mode].tap()
+    }
+
+    private func element(_ identifier: String, in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: identifier).firstMatch
+    }
+
+    private func expectTransport(_ title: String, in app: XCUIApplication) {
+        XCTAssertTrue(app.buttons["audio-toggle"].wait(for: \.label, toEqual: title, timeout: 8))
+    }
+
+    private func setProfile(_ profile: String, in app: XCUIApplication) {
+        app.buttons["profile-settings"].tap()
+        let choice = app.buttons["profile-\(profile)"]
+        XCTAssertTrue(choice.waitForExistence(timeout: 5))
+        choice.tap()
+        app.buttons["profiles-done"].tap()
+        XCTAssertTrue(element("current-profile", in: app).wait(for: \.label, toEqual: profile, timeout: 5))
+    }
+
+    func testIdleTunerAndProfilePersistence() {
+        let app = launch()
+        expectTransport("Listen", in: app)
+        let reading = element("tuner-reading", in: app)
+        XCTAssertTrue(["Tap Listen to begin", "Microphone access is off"].contains(reading.value as? String ?? ""))
+        let original = element("current-profile", in: app).label
+        let selected = original == "Guitar" ? "Piano" : "Guitar"
+        setProfile(selected, in: app)
+        app.terminate()
+        app.launch()
+        expectTransport("Listen", in: app)
+        XCTAssertEqual(element("current-profile", in: app).label, selected)
+        setProfile(original, in: app)
+    }
+
+    func testApplyingUnchangedFrequencyDismissesEditor() {
+        let app = launch()
+        select("Tone", in: app)
+        let field = app.textFields["frequency-input"]
+        let apply = app.buttons["apply-frequency"]
+        field.tap()
+        XCTAssertTrue(apply.waitForExistence(timeout: 3))
+        apply.tap()
+        // This control follows field focus even with a hardware keyboard.
+        XCTAssertTrue(apply.waitForNonExistence(timeout: 3))
+        XCTAssertEqual(field.value as? String, "440")
+        expectTransport("Play tone", in: app)
+    }
+
+    func testFractionalToneAndInvalidDraft() {
+        let app = launch()
+        select("Tone", in: app)
+        let field = app.textFields["frequency-input"]
+        field.tap()
+        app.buttons["clear-frequency"].tap()
+        field.typeText("440.125")
+        app.buttons["apply-frequency"].tap()
+        XCTAssertEqual(field.value as? String, "440.13")
+        XCTAssertEqual(app.sliders["frequency-slider"].value as? String, "440.13 hertz")
+
+        field.tap()
+        app.buttons["clear-frequency"].tap()
+        field.typeText("8001")
+        app.buttons["audio-toggle"].tap()
+        XCTAssertTrue(app.staticTexts["frequency-error"].waitForExistence(timeout: 3))
+        expectTransport("Play tone", in: app)
+        select("Tuner", in: app)
+        select("Tone", in: app)
+        XCTAssertFalse(app.staticTexts["frequency-error"].exists)
+        XCTAssertEqual(field.value as? String, "440.13")
+    }
+
+    func testTapTempoRequiresExplicitPlaybackAndResetsAcrossModes() {
+        let app = launch()
+        select("Metronome", in: app)
+        let tap = app.buttons["tap-tempo"]
+        tap.tap()
+        XCTAssertEqual(tap.label, "Tap again")
+        tap.tap()
+        XCTAssertEqual(tap.label, "Tap tempo")
+        expectTransport("Start metronome", in: app)
+        select("Tone", in: app)
+        select("Metronome", in: app)
+        tap.tap()
+        XCTAssertEqual(tap.label, "Tap again")
+        expectTransport("Start metronome", in: app)
+    }
+
+    #if targetEnvironment(simulator)
+    // The simulator mutes playback at the render boundary. Never request the mic.
+    func testMutedPlaybackStopsOnModeSwitchAndExplicitStop() {
+        let app = launch()
+        select("Tone", in: app)
+        app.buttons["audio-toggle"].tap()
+        expectTransport("Stop", in: app)
+        select("Metronome", in: app)
+        expectTransport("Start metronome", in: app)
+        app.buttons["audio-toggle"].tap()
+        expectTransport("Stop", in: app)
+        app.buttons["tap-tempo"].tap()
+        app.buttons["tap-tempo"].tap()
+        expectTransport("Stop", in: app)
+        app.buttons["audio-toggle"].tap()
+        expectTransport("Start metronome", in: app)
+        select("Tuner", in: app)
+        expectTransport("Listen", in: app)
+    }
+    #endif
+}

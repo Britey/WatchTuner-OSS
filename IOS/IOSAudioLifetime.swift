@@ -17,8 +17,8 @@ final class IOSAudioObjectLifetime: Sendable {
     var isValid: Bool { valid.load(ordering: .acquiring) }
     func invalidate() { valid.store(false, ordering: .releasing) }
 
-    /// Main-actor graph operations cannot interleave with reset notification
-    /// invalidation. Background session calls check this just before beginning.
+    /// A graph call can deliver a nested reset. Recheck before every subsequent
+    /// call, including background session work that has not yet begun.
     @discardableResult
     func performIfValid<Value>(_ operation: () throws -> Value) rethrows -> Value? {
         guard isValid else { return nil }
@@ -46,5 +46,77 @@ final class IOSAudioObjectLifetime: Sendable {
         // An already-begun system call cannot be cancelled. Always fence it.
         let didActivate = await awaitActivation()
         if isValid, wasActive || didActivate { await deactivate() }
+    }
+}
+
+/// One set of main-queue observers per start. A callback already in delivery
+/// keeps its original generation even if the observer is removed and replaced.
+@MainActor
+final class IOSAudioSessionEvents {
+    enum StopReason { case interruption, route, configuration }
+
+    private let lifecycle: AudioLifecycle
+    private let token: Int
+    private let objects: IOSAudioObjectLifetime
+    private let stop: (StopReason) -> Void
+    private var changingGraph = false
+    private var pendingStop: (reason: StopReason, generation: Int)?
+    private var readingRoute = false
+
+    init(lifecycle: AudioLifecycle, objects: IOSAudioObjectLifetime, stop: @escaping (StopReason) -> Void) {
+        self.lifecycle = lifecycle
+        token = lifecycle.generation
+        self.objects = objects
+        self.stop = stop
+    }
+
+    var isCurrent: Bool { token == lifecycle.generation && objects.isValid }
+
+    // The engine can post synchronously inside installTap, removeTap or start.
+    // Cancel further graph operations now, but unwind the current call before
+    // removing the tap or stopping the engine. A media reset owns its own cleanup.
+    func beginGraphChange() { changingGraph = true }
+    func endGraphChange() {
+        changingGraph = false
+        guard let pending = pendingStop else { return }
+        pendingStop = nil
+        if pending.generation == lifecycle.generation && objects.isValid {
+            stop(pending.reason)
+        }
+    }
+
+    private func requestStop(_ reason: StopReason) {
+        guard isCurrent else { return }
+        if changingGraph {
+            lifecycle.cancelStart()
+            pendingStop = (reason, lifecycle.generation)
+        } else {
+            stop(reason)
+        }
+    }
+
+    func interruptionBegan() { requestStop(.interruption) }
+
+    func configurationChanged(engineStopped: () -> Bool) {
+        // Startup and deliberate tap replacement both use a stopped engine.
+        guard isCurrent, !changingGraph else { return }
+        beginGraphChange()
+        defer { endGraphChange() }
+        if engineStopped() { requestStop(.configuration) }
+    }
+
+    func routeChanged(_ event: AudioRouteEvent, previous: AudioRouteState?, current: () -> AudioRouteState?) {
+        guard isCurrent else { return }
+        if event == .lostDevice || event == .noSuitableRoute {
+            requestStop(.route)
+            return
+        }
+        // Category changes are expected until startup establishes a route.
+        guard let previous, !readingRoute else { return }
+        readingRoute = true
+        defer { readingRoute = false }
+        if let state = current(), AudioRoutePolicy.shouldStop(previous: previous, current: state, event: event) {
+            requestStop(.route)
+        }
     }
 }

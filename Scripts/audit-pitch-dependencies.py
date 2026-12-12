@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check current source/build inputs and optional compiled Watch bundles for removed dependencies."""
+"""Check current source/build inputs and optional compiled iOS and Watch bundles for removed dependencies."""
 import argparse
 import plistlib
 import re
@@ -35,24 +35,27 @@ def bundle_code_files(bundle):
 
 def audit(bundles):
     failures = []
-    inputs = [ROOT / "Package.swift", ROOT / "Scripts/generate-project.py"]
-    for directory in ["Sources", "App", "Tests", "UITests", "Tools", "WatchTuner.xcodeproj"]:
+    inputs = [ROOT / "Package.swift", ROOT / "Scripts/generate-project.py", ROOT / "Scripts/generate-ios-project.py"]
+    for directory in ["Sources", "App", "Tests", "UITests", "Tools", "WatchTuner.xcodeproj",
+                      "IOS", "IOSUITests", "WatchTunerIOS.xcodeproj"]:
         inputs.extend(p for p in (ROOT / directory).rglob("*")
                       if p.is_file() and p.suffix in {".swift", ".mjs", ".py", ".pbxproj", ".xcscheme", ".json", ".plist"})
     for path in inputs:
         if REMOVED.search(path.name) or REMOVED.search(path.read_text()):
             failures.append(f"Removed implementation/reference in {path.relative_to(ROOT)}")
     package = (ROOT / "Package.swift").read_text()
-    project = (ROOT / "WatchTuner.xcodeproj/project.pbxproj").read_text()
-    if re.search(r"\.package\s*\(|XCRemoteSwiftPackageReference|XCSwiftPackageProductDependency", package + project):
-        failures.append("Unexpected external package dependency in Watch build inputs")
-    references = set(re.findall(r'path = "((?:App|Sources)/[^\"]+\.swift)";', project))
-    expected = {str(p.relative_to(ROOT)) for p in (ROOT / "App").glob("*.swift")}
-    expected.update(str(p.relative_to(ROOT)) for p in (ROOT / "Sources/TunerDSP").glob("*.swift") if p.name not in HISTORICAL)
-    if references != expected:
-        failures.append(f"Watch Swift source references differ from source inventory: {references ^ expected}")
-    if project.count('SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) WATCHTUNER_APP"') != 2:
-        failures.append("Watch Debug/Release target configurations must define the production-only compilation condition")
+    for name, folder in [("WatchTuner", "App"), ("WatchTunerIOS", "IOS")]:
+        project = (ROOT / f"{name}.xcodeproj/project.pbxproj").read_text()
+        if re.search(r"\.package\s*\(|XCRemoteSwiftPackageReference|XCSwiftPackageProductDependency", package + project):
+            failures.append(f"Unexpected external package dependency in {name} build inputs")
+        references = set(re.findall(r'path = "((?:App|IOS|Sources)/[^"]+\.swift)";', project))
+        expected = {str(p.relative_to(ROOT)) for p in (ROOT / folder).glob("*.swift")}
+        expected.update(str(p.relative_to(ROOT)) for p in (ROOT / "Sources/TunerDSP").glob("*.swift")
+                        if p.name not in HISTORICAL)
+        if references != expected:
+            failures.append(f"{name} Swift source references differ from source inventory: {references ^ expected}")
+        if project.count('SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) WATCHTUNER_APP"') != 2:
+            failures.append(f"{name} Debug/Release configurations must define the production-only compilation condition")
     license_text = (ROOT / "ThirdParty/Pitchy-4.1.0-LICENSE.txt").read_text()
     source = (ROOT / "Sources/TunerDSP/PitchAlgorithms.swift").read_text()
     notice = source.split('public static let licenseNotice = """', 1)[1].split('"""', 1)[0]
@@ -89,4 +92,4 @@ if __name__ == "__main__":
     failures, count = audit(args.bundle)
     if failures:
         raise SystemExit("\n".join(failures))
-    print(f"PASS: {count} source/build inputs, no removed implementation or external Watch package; historical Watch detectors excluded; Pitchy attribution retained; {len(args.bundle)} bundle(s) checked")
+    print(f"PASS: {count} source/build inputs, no removed implementation or external app package; historical detectors excluded from both apps; Pitchy attribution retained; {len(args.bundle)} bundle(s) checked")
