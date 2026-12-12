@@ -65,7 +65,9 @@ struct ContentView: View {
             audio.changeMode()
         }
         .onChange(of: audio.profile) { guitarTarget = nil }
+        .onChange(of: guitarTarget) { resetHistoryReference() }
         .onChange(of: a4Hz) {
+            resetHistoryReference()
             if let tonePitchClass {
                 selectNote(tonePitchClass)
             }
@@ -157,10 +159,23 @@ struct ContentView: View {
                 .accessibilityIdentifier("tuner-reference")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            Toggle("Pitch history", isOn: Binding(
+                get: { audio.history != nil },
+                set: { audio.setHistory($0, a4Hz: a4Hz, target: guitarTarget) }
+            ))
+            .accessibilityIdentifier("pitch-history")
+            .accessibilityHint("Show the last ten seconds of tuning. Stopping clears the trace.")
+            if let history = audio.history {
+                PitchHistoryView(points: history.points, endTime: history.endTime)
+            }
         }
         .padding(24)
         .background(cardBackground, in: RoundedRectangle(cornerRadius: 24))
         .followedByGuidance(audio.profile.guidance)
+    }
+
+    private func resetHistoryReference() {
+        if audio.history != nil { audio.setHistory(true, a4Hz: a4Hz, target: guitarTarget) }
     }
 
     private var measurement: TunerMeasurement? {
