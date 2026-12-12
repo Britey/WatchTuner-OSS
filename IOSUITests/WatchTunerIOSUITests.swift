@@ -203,6 +203,42 @@ final class WatchTunerIOSUITests: XCTestCase {
     }
 
     #if targetEnvironment(simulator)
+    func testPitchHistoryRequiresOptInAndClearsAcrossTuningChanges() {
+        let app = launch(["--test-a2", "-concertPitchHz", "440"])
+        let original = element("current-profile", in: app).label
+        setProfile("Guitar", in: app)
+        let trace = element("pitch-trace", in: app)
+        let toggle = app.switches["pitch-history"]
+        func toggleHistory() {
+            if !toggle.isHittable { app.swipeUp() }
+            toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        }
+        XCTAssertFalse(trace.exists)
+        toggleHistory()
+        XCTAssertTrue(trace.waitForExistence(timeout: 5))
+        XCTAssertEqual(trace.value as? String, "No recent pitch")
+        expectTransport("Listen", in: app)
+        app.buttons["audio-toggle"].tap()
+        expectTransport("Stop", in: app)
+        XCTAssertTrue((trace.value as? String ?? "").contains("Range"))
+        let target = app.buttons["guitar-target"]
+        if !target.isHittable { app.swipeDown() }
+        target.tap()
+        app.buttons["String 5 · A2"].tap()
+        XCTAssertEqual(trace.value as? String, "No recent pitch")
+        app.buttons["audio-toggle"].tap()
+        expectTransport("Listen", in: app)
+        app.buttons["audio-toggle"].tap()
+        expectTransport("Stop", in: app)
+        XCTAssertTrue((trace.value as? String ?? "").contains("Range"))
+        app.buttons["audio-toggle"].tap()
+        expectTransport("Listen", in: app)
+        XCTAssertEqual(trace.value as? String, "No recent pitch")
+        toggleHistory()
+        XCTAssertTrue(trace.waitForNonExistence(timeout: 5))
+        setProfile(original, in: app)
+    }
+
     func testGuitarTargetKeepsDetectedNoteAndResetsWithProfile() {
         let app = launch(["--test-a2", "-concertPitchHz", "440"])
         let original = element("current-profile", in: app).label

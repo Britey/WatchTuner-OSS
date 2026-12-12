@@ -86,6 +86,7 @@ private final class IOSMetronomeRenderer: @unchecked Sendable {
     @Published var accentFirstBeat = true
     @Published private(set) var beat = BeatDisplay()
     @Published private(set) var reading: PitchReading = .silence
+    @Published private(set) var history: PitchHistory?
     private static let tunerPrompt = "Tap Listen to begin"
     @Published private(set) var status = IOSAudioController.tunerPrompt
     @Published private(set) var route = ""
@@ -205,11 +206,23 @@ private final class IOSMetronomeRenderer: @unchecked Sendable {
         guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
         UIApplication.shared.open(url)
     }
+    func setHistory(_ enabled: Bool, a4Hz: Int, target: GuitarString?) {
+        history = enabled ? PitchHistory(a4Hz: a4Hz, target: target) : nil
+    }
+
+    private func display(_ input: PitchReading) {
+        let now = ProcessInfo.processInfo.systemUptime
+        let value = vocalDisplay.accept(input, profile: profile, at: now)
+        history?.append(value, at: now)
+        reading = value
+    }
+
     func selectProfile(_ selected: TunerProfile) {
         guard selected != profile else { return }
         profile = selected
         selected.save(to: .standard)
         vocalDisplay.reset()
+        history?.clear()
         reading = .silence
         pitchProcessor?.setConfiguration(.production(profile: selected))
     }
@@ -261,7 +274,7 @@ private final class IOSMetronomeRenderer: @unchecked Sendable {
                 starting = false
                 running = true
                 status = "Synthetic tuner input"
-                reading = .pitch(hz: 110, confidence: 1)
+                display(.pitch(hz: 110, confidence: 1))
                 return
             }
             #endif
@@ -386,6 +399,7 @@ private final class IOSMetronomeRenderer: @unchecked Sendable {
         starting = false
         running = false
         vocalDisplay.reset()
+        history?.clear()
         reading = .silence
         beatUpdates?.cancel()
         beatUpdates = nil
@@ -472,8 +486,7 @@ private final class IOSMetronomeRenderer: @unchecked Sendable {
                     Task { @MainActor [weak self] in
                         guard let self, self.generation == token, self.running,
                               self.pitchProcessor === processor, processor.revision == revision else { return }
-                        self.reading = self.vocalDisplay.accept(reading, profile: self.profile,
-                                                               at: ProcessInfo.processInfo.systemUptime)
+                        self.display(reading)
                     }
                 }
         }
@@ -488,7 +501,7 @@ private final class IOSMetronomeRenderer: @unchecked Sendable {
             return
         }
         vocalDisplay.reset()
-        reading = .unclear
+        display(.unclear)
         let objects = audioObjects
         guard let events = sessionEvents, let currentRoute = readRoute(events) else { return }
         guard let audio = engine, activeRoute == currentRoute else {

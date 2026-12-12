@@ -12,6 +12,8 @@ With **Guitar**, leave **String** on **Auto** to follow the nearest note, or cho
 
 Silence, uncertain pitch and overload clear the reading. If you denied microphone access, choose **Open microphone settings**, allow access and return to tap **Listen**. Tone and Metronome work without microphone access.
 
+Switch on **Pitch history** for a rolling ten-second view of cents above and below the reference. The center line is in tune. Breaks mark silence, overload, uncertain input, a change of note or a pitch outside the meter. VoiceOver reports the range. The trace uses only recent display values in memory. Stopping, switching modes, entering the background, disabling history or changing the profile, string or concert pitch clears it. No audio or pitch history is saved.
+
 ## Concert pitch
 
 In **Settings → Reference**, set A4 from 415 to 466 Hz in 1 Hz steps, or select 432, 440 or 442 Hz. The equal-tempered note, cents, guitar targets and named tones follow this choice. A named tone already playing changes pitch. Entered Hz and Hz presets stay fixed. This setting has no effect on the microphone, detection range or measured Hz.

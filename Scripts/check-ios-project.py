@@ -147,15 +147,17 @@ def main():
             environment = os.environ.copy()
             environment['CLANG_MODULE_CACHE_PATH'] = str(Path(temporary) / 'cache')
             checks = [
-                ('IOSToneInputSmoke', 'ToneFrequencyInput', 'SineOscillator', 'MusicalNote'),
-                ('IOSAudioLifetimeSmoke', 'IOSAudioLifetime', 'AudioLifecycle'),
-                ('IOSFavoritesSmoke', 'MetronomeFavorite'),
-                ('IOSPracticeControlsSmoke', 'PracticeControls', 'Metronome', 'MusicalNote'),
+                ('IOSToneInputSmoke', ['ToneFrequencyInput'], 'SineOscillator', 'MusicalNote'),
+                ('IOSAudioLifetimeSmoke', ['IOSAudioLifetime'], 'AudioLifecycle'),
+                ('IOSFavoritesSmoke', ['MetronomeFavorite']),
+                ('IOSPracticeControlsSmoke', ['PracticeControls'], 'Metronome', 'MusicalNote'),
+                ('IOSPitchHistorySmoke', ['PitchHistory', 'PracticeControls'],
+                 'PitchInputLeveling', 'MusicalNote', 'Metronome'),
             ]
-            for smoke, adapter, *cores in checks:
+            for smoke, adapters, *cores in checks:
                 executable = str(Path(temporary) / smoke)
                 subprocess.run([args.swiftc, '-O', '-j', '2', '-swift-version', '6',
-                                str(ROOT / f'IOS/{adapter}.swift'),
+                                *(str(ROOT / f'IOS/{adapter}.swift') for adapter in adapters),
                                 *(str(ROOT / f'Sources/TunerDSP/{core}.swift') for core in cores),
                                 str(ROOT / f'Scripts/{smoke}.swift'), '-o', executable],
                                env=environment, check=True)
