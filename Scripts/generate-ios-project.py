@@ -32,8 +32,9 @@ obj(18, f'isa = PBXBuildFile; fileRef = {uid(17)};')
 obj(8, f'isa = XCConfigurationList; buildConfigurations = ({uid(10)}, {uid(11)}); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;')
 obj(9, f'isa = XCConfigurationList; buildConfigurations = ({uid(12)}, {uid(13)}); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;')
 for number, name in [(10, 'Debug'), (11, 'Release')]:
+    debug = 'SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG; ' if name == 'Debug' else ''
     optimization = '-Onone' if name == 'Debug' else '-O'
-    obj(number, f'isa = XCBuildConfiguration; buildSettings = {{CLANG_ENABLE_MODULES = YES; SWIFT_VERSION = 6.0; SWIFT_OPTIMIZATION_LEVEL = "{optimization}"; SDKROOT = iphoneos; }}; name = {name};')
+    obj(number, f'isa = XCBuildConfiguration; buildSettings = {{CLANG_ENABLE_MODULES = YES; SWIFT_VERSION = 6.0; SWIFT_OPTIMIZATION_LEVEL = "{optimization}"; SDKROOT = iphoneos; {debug}}}; name = {name};')
 settings = '''ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 1; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = IOS/Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 18.0; MARKETING_VERSION = 0.1; PRODUCT_BUNDLE_IDENTIFIER = local.watchtuner.ios; PRODUCT_NAME = "Watch Tuner"; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; SUPPORTS_MACCATALYST = NO; SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO; TARGETED_DEVICE_FAMILY = "1,2"; SWIFT_STRICT_CONCURRENCY = complete; SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) WATCHTUNER_APP"; ENABLE_USER_SCRIPT_SANDBOXING = YES; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";'''
 for number, name in [(12, 'Debug'), (13, 'Release')]:
     obj(number, f'isa = XCBuildConfiguration; buildSettings = {{{settings}}}; name = {name};')

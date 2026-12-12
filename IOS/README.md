@@ -8,6 +8,8 @@ Tap **Listen**, allow microphone access and sing one note or play one string or 
 
 The display shows the measured frequency, nearest equal-tempered note, reference frequency and deviation in cents. Concert pitch is fixed at A4 = 440 Hz. **In tune** means less than five cents from the reference in either direction. At five cents or more, **Flat** means below the reference and **Sharp** means above it. VoiceOver reads the direction and cents with the note.
 
+With **Guitar**, leave **String** on **Auto** to follow the nearest note, or choose a standard open string from 6 (E2) to 1 (E4). The large note still shows what the tuner hears. The reference and cents now compare it with your target. Beyond ±50 cents, a warning replaces the meter. If the reading is about an octave off, check the string and pluck again before tightening. Changing profiles returns to Auto.
+
 Silence, uncertain pitch and overload clear the reading. If you denied microphone access, choose **Open microphone settings**, allow access and return to tap **Listen**. Tone and Metronome work without microphone access.
 
 ## Tone
@@ -28,7 +30,7 @@ Only one mode runs at a time. **Stop**, **Cancel**, switching modes, entering th
 
 Temporary inactivity, such as opening Control Center, preserves an engaged session. A pending start waits for the app to become active and for any prior fade, engine shutdown and session deactivation to finish. If media services fail, wait for the reset and start again explicitly.
 
-Audio stays on the device. The app saves no recordings, has no background audio mode and uses no accounts, analytics or networking. Simulator playback is muted at the final output. The simulator tuner uses real microphone permission and input.
+Audio stays on the device. The app saves no recordings, has no background audio mode and uses no accounts, analytics or networking. Simulator playback is muted at the final output. Normal simulator tuning uses real microphone permission and input. Debug simulator UI tests can substitute a fixed A2 reading when you tap Listen.
 
 ## Limitations and attribution
 

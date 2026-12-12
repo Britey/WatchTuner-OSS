@@ -2,10 +2,10 @@ import XCTest
 
 @MainActor
 final class WatchTunerIOSUITests: XCTestCase {
-    private func launch() -> XCUIApplication {
+    private func launch(_ arguments: [String] = []) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"] + arguments
         app.launch()
         XCTAssertTrue(app.buttons["audio-toggle"].waitForExistence(timeout: 10))
         return app
@@ -132,6 +132,32 @@ final class WatchTunerIOSUITests: XCTestCase {
     }
 
     #if targetEnvironment(simulator)
+    func testGuitarTargetKeepsDetectedNoteAndResetsWithProfile() {
+        let app = launch(["--test-a2"])
+        let original = element("current-profile", in: app).label
+        setProfile("Guitar", in: app)
+        let target = app.buttons["guitar-target"]
+        XCTAssertEqual(target.label, "String · Auto")
+        target.tap()
+        app.buttons["String 5 · A2"].tap()
+        expectTransport("Listen", in: app)
+        app.buttons["audio-toggle"].tap()
+        expectTransport("Stop", in: app)
+        let reading = element("tuner-reading", in: app)
+        XCTAssertTrue((reading.value as? String ?? "").contains("Target string 5 · A2, A2, 110.0 hertz, In tune"))
+        target.tap()
+        app.buttons["String 6 · E2"].tap()
+        let locked = reading.value as? String ?? ""
+        XCTAssertTrue(locked.contains("A2, 110.0 hertz, Sharp, +500.0 cents"), locked)
+        XCTAssertTrue(locked.contains("Outside meter range"), locked)
+        app.buttons["audio-toggle"].tap()
+        setProfile("Piano", in: app)
+        XCTAssertFalse(target.exists)
+        setProfile("Guitar", in: app)
+        XCTAssertEqual(target.label, "String · Auto")
+        setProfile(original, in: app)
+    }
+
     // The simulator mutes playback at the render boundary. Never request the mic.
     func testMutedPlaybackStopsOnModeSwitchAndExplicitStop() {
         let app = launch()

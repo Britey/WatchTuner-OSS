@@ -4,6 +4,7 @@ import UIKit
 struct ContentView: View {
     @StateObject private var audio = IOSAudioController()
     @State private var settingsPresented = false
+    @State private var guitarTarget: GuitarString?
     @State private var tonePitchClass: Int?
     @State private var toneOctave = 4
     @State private var frequencyDraft: String?
@@ -60,6 +61,7 @@ struct ContentView: View {
             tapTempo.reset()
             audio.changeMode()
         }
+        .onChange(of: audio.profile) { guitarTarget = nil }
         .onChange(of: audio.frequency) { audio.updateFrequency() }
         .onChange(of: frequencyFocused) {
             if !frequencyFocused && audio.mode == .tone && frequencyDraft != nil { _ = applyFrequency() }
@@ -82,14 +84,29 @@ struct ContentView: View {
                     .font(.subheadline)
             }
 
+            if audio.profile == .guitar {
+                Menu {
+                    Button("Auto") { guitarTarget = nil }
+                    ForEach(GuitarString.allCases, id: \.self) { string in
+                        Button("String \(string.label)") { guitarTarget = string }
+                    }
+                } label: {
+                    Label(guitarTarget.map { "String \($0.label)" } ?? "String · Auto",
+                          systemImage: "guitars")
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("guitar-target")
+                .accessibilityHint("Choose a standard guitar string or follow the nearest note.")
+            }
+
             VStack(spacing: 8) {
-                if let note = currentNote, let hz = currentHz {
-                    Text(note.name)
+                if let note = measurement {
+                    Text(note.detected.name)
                         .font(.system(size: readingSize, weight: .semibold, design: .rounded))
                         .minimumScaleFactor(0.6)
                         .lineLimit(1)
                         .foregroundStyle(.mint)
-                    Text(String(format: "%.1f Hz", hz))
+                    Text(String(format: "%.1f Hz", note.hz))
                         .font(.title2.monospacedDigit())
                     Text(String(format: "Reference %.2f Hz", note.referenceHz))
                         .font(.subheadline)
@@ -114,9 +131,15 @@ struct ContentView: View {
                     .buttonStyle(.bordered)
                     .accessibilityIdentifier("microphone-settings")
             } else {
-                IOSCentsMeter(cents: currentNote?.cents)
+                if let warning = measurement?.warning {
+                    Label(warning, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.orange)
+                        .accessibilityHidden(true)
+                } else {
+                    IOSCentsMeter(cents: measurement?.cents)
+                }
             }
-            if let note = currentNote {
+            if let note = measurement {
                 Text(TuningDirection.description(cents: note.cents))
                     .font(.headline.monospacedDigit())
                     .foregroundStyle(TuningDirection(cents: note.cents) == .inTune ? Color.mint : .primary)
@@ -131,17 +154,18 @@ struct ContentView: View {
         .followedByGuidance(audio.profile.guidance)
     }
 
-    private var currentHz: Double? {
+    private var measurement: TunerMeasurement? {
         guard audio.running, case let .pitch(hz, _) = audio.reading else { return nil }
-        return hz
+        return TunerMeasurement(hz: hz, target: guitarTarget)
     }
 
-    private var currentNote: MusicalNote? { currentHz.flatMap(MusicalNote.init(frequency:)) }
-
     private var pitchAccessibilityValue: String {
-        guard let hz = currentHz, let note = currentNote else { return signalLabel }
-        return String(format: "%@, %.1f hertz, %@, reference %.2f hertz",
-                      note.name, hz, TuningDirection.description(cents: note.cents), note.referenceHz)
+        let target = guitarTarget.map { "Target string \($0.label), " } ?? ""
+        guard let note = measurement else { return target + signalLabel }
+        let reading = String(format: "%@, %.1f hertz, %@, reference %.2f hertz",
+                             note.detected.name, note.hz, TuningDirection.description(cents: note.cents),
+                             note.referenceHz)
+        return target + reading + (note.warning.map { ", " + $0 } ?? "")
     }
 
     private var signalLabel: String {

@@ -15,6 +15,43 @@ enum TuningDirection: String {
     }
 }
 
+enum GuitarString: Int, CaseIterable {
+    case lowE = 40, a = 45, d = 50, g = 55, b = 59, highE = 64
+
+    var label: String {
+        switch self {
+        case .lowE: "6 · E2"
+        case .a: "5 · A2"
+        case .d: "4 · D3"
+        case .g: "3 · G3"
+        case .b: "2 · B3"
+        case .highE: "1 · E4"
+        }
+    }
+}
+
+/// Keep the detected note visible even when the player locks a string.
+struct TunerMeasurement {
+    let detected: MusicalNote
+    let hz: Double
+    let referenceHz: Double
+    let cents: Double
+
+    init?(hz: Double, target: GuitarString?) {
+        guard let note = MusicalNote(frequency: hz) else { return nil }
+        detected = note
+        self.hz = hz
+        referenceHz = target.map { MusicalNote.frequency(midi: $0.rawValue) } ?? note.referenceHz
+        cents = target == nil ? note.cents : 1200 * log2(hz / referenceHz)
+    }
+
+    var warning: String? {
+        guard abs(cents) > 50 else { return nil }
+        if abs(abs(cents) - 1200) <= 50 { return "Check the octave" }
+        return "Outside meter range"
+    }
+}
+
 /// Average up to four intervals. A new sequence starts on the first tap
 /// after a pause, allowing the full two seconds between taps at 30 BPM.
 struct TapTempo {

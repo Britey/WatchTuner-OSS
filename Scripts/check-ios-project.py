@@ -149,7 +149,7 @@ def main():
             checks = [
                 ('IOSToneInputSmoke', 'ToneFrequencyInput', 'SineOscillator', 'MusicalNote'),
                 ('IOSAudioLifetimeSmoke', 'IOSAudioLifetime', 'AudioLifecycle'),
-                ('IOSPracticeControlsSmoke', 'PracticeControls', 'Metronome'),
+                ('IOSPracticeControlsSmoke', 'PracticeControls', 'Metronome', 'MusicalNote'),
             ]
             for smoke, adapter, *cores in checks:
                 executable = str(Path(temporary) / smoke)

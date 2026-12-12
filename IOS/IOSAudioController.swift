@@ -256,6 +256,15 @@ private final class IOSMetronomeRenderer: @unchecked Sendable {
         Task { [self] in
             await lifecycle.waitForShutdown()
             guard await lifecycle.waitForForeground(token: token), token == generation, objects.isValid else { return }
+            #if DEBUG && targetEnvironment(simulator)
+            if selectedMode == .tuner, events.isCurrent, ProcessInfo.processInfo.arguments.contains("--test-a2") {
+                starting = false
+                running = true
+                status = "Synthetic tuner input"
+                reading = .pitch(hz: 110, confidence: 1)
+                return
+            }
+            #endif
             let session = AVAudioSession.sharedInstance()
             guard events.isCurrent else { return }
             do {
