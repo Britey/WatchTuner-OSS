@@ -149,6 +149,7 @@ def main():
             checks = [
                 ('IOSToneInputSmoke', 'ToneFrequencyInput', 'SineOscillator', 'MusicalNote'),
                 ('IOSAudioLifetimeSmoke', 'IOSAudioLifetime', 'AudioLifecycle'),
+                ('IOSFavoritesSmoke', 'MetronomeFavorite'),
                 ('IOSPracticeControlsSmoke', 'PracticeControls', 'Metronome', 'MusicalNote'),
             ]
             for smoke, adapter, *cores in checks:

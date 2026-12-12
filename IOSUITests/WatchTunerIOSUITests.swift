@@ -115,6 +115,39 @@ final class WatchTunerIOSUITests: XCTestCase {
         XCTAssertEqual(field.value as? String, "440.13")
     }
 
+    func testMetronomeFavoritePersistsAndRecallsSilently() {
+        let app = launch()
+        select("Metronome", in: app)
+        let name = "waltz " + UUID().uuidString.prefix(6).lowercased()
+        let tempo = element("bpm-value", in: app)
+        app.buttons["tempo-stepper-Increment"].tap()
+        XCTAssertEqual(tempo.value as? String, "121 beats per minute")
+        let favorites = app.buttons["favorites"]
+        favorites.tap()
+        let field = app.textFields["favorite-name"]
+        field.tap()
+        field.typeText(name)
+        app.buttons["favorite-save"].tap()
+        let recall = app.buttons["recall-\(name)"]
+        XCTAssertTrue(recall.waitForExistence(timeout: 5))
+        app.terminate()
+        app.launch()
+        select("Metronome", in: app)
+        XCTAssertEqual(tempo.value as? String, "120 beats per minute")
+        app.buttons["tap-tempo"].tap()
+        favorites.tap()
+        XCTAssertTrue(recall.waitForExistence(timeout: 5))
+        recall.tap()
+        XCTAssertTrue(app.buttons["favorites-done"].waitForNonExistence(timeout: 5))
+        XCTAssertEqual(tempo.value as? String, "121 beats per minute")
+        expectTransport("Start metronome", in: app)
+        XCTAssertEqual(app.buttons["tap-tempo"].label, "Tap tempo")
+        favorites.tap()
+        app.buttons["delete-\(name)"].tap()
+        XCTAssertTrue(recall.waitForNonExistence(timeout: 5))
+        app.buttons["favorites-done"].tap()
+    }
+
     func testTapTempoRequiresExplicitPlaybackAndResetsAcrossModes() {
         let app = launch()
         select("Metronome", in: app)

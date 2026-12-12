@@ -8,6 +8,7 @@ struct ContentView: View {
     @State private var tonePitchClass: Int?
     @State private var toneOctave = 4
     @State private var frequencyDraft: String?
+    @State private var favoritesPresented = false
     @State private var tapTempo = TapTempo()
     @State private var frequencyError: String?
     @FocusState private var frequencyFocused: Bool
@@ -336,8 +337,24 @@ struct ContentView: View {
 
     private var metronome: some View {
         VStack(alignment: .leading, spacing: 24) {
-            Label("Metronome", systemImage: "metronome")
-                .font(.headline)
+            HStack {
+                Label("Metronome", systemImage: "metronome").font(.headline)
+                Spacer()
+                Button("Favorites", systemImage: "star") { favoritesPresented = true }
+                    .accessibilityIdentifier("favorites")
+                    .disabled(audio.running || audio.starting)
+                    .accessibilityHint("Stop the metronome to save and recall favorites.")
+            }
+            .sheet(isPresented: $favoritesPresented) {
+                MetronomeFavorites(bpm: Int(audio.bpm), beats: audio.beatsPerBar,
+                                   accent: audio.accentFirstBeat) { favorite in
+                    guard audio.mode == .metronome, !audio.starting, !audio.running else { return }
+                    tapTempo.reset()
+                    audio.bpm = Double(favorite.bpm)
+                    audio.beatsPerBar = favorite.beatsPerBar
+                    audio.accentFirstBeat = favorite.accent
+                }
+            }
             VStack(spacing: 4) {
                 Text("\(Int(audio.bpm))")
                     .font(.system(size: readingSize, weight: .semibold, design: .rounded).monospacedDigit())
