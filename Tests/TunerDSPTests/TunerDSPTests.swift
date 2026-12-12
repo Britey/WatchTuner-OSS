@@ -2,6 +2,27 @@ import XCTest
 @testable import TunerDSP
 
 final class TunerDSPTests: XCTestCase {
+    func testConcertPitchMappingAndLegacyDefault() throws {
+        let legacy = MusicalNote.init(frequency:)
+        for reference in [415.0, 432, 440, 442, 466] {
+            let a = try XCTUnwrap(MusicalNote(frequency: reference, a4Hz: reference))
+            XCTAssertEqual(a.midi, 69)
+            XCTAssertEqual(a.cents, 0, accuracy: 1e-9)
+            let octave = try XCTUnwrap(MusicalNote(frequency: reference / 2, a4Hz: reference))
+            XCTAssertEqual(octave.name, "A3")
+            XCTAssertEqual(octave.referenceHz, reference / 2)
+            XCTAssertEqual(legacy(reference), MusicalNote(frequency: reference, a4Hz: 440))
+        }
+        let sameInput = try XCTUnwrap(MusicalNote(frequency: 440, a4Hz: 442))
+        XCTAssertEqual(sameInput.cents, -7.8514, accuracy: 0.0001)
+        for invalid in [414.9, 466.1, .nan, .infinity] {
+            XCTAssertNil(MusicalNote(frequency: 440, a4Hz: invalid))
+        }
+        XCTAssertEqual(ConcertPitch.validated(0), 440)
+        XCTAssertEqual(ConcertPitch.validated(467), 440)
+        XCTAssertEqual(ConcertPitch.validated(432), 432)
+    }
+
     let detector = PitchDetector()
     func tone(_ hz: Double, rate: Double = 48000, amplitude: Double = 0.3, harmonic: Double = 0, dc: Double = 0) -> [Float] {
         (0..<Int(rate * 0.18)).map { i in

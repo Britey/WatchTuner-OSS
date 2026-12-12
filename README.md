@@ -4,7 +4,7 @@ An iPhone and iPad app is available in the separate `WatchTunerIOS.xcodeproj`. S
 
 A tiny, native, standalone SwiftUI Apple Watch app with three mutually exclusive modes:
 
-- **Tuner:** detected Hz, nearest equal-tempered note/reference Hz, and a −50…+50 cents bar (A4 = 440 Hz). **Vocals is the default**. Long-press the tuner reading, or tap its visible profile/settings control, to choose persisted Vocals, Piano or Guitar settings. These are profiles within Tuner; Tone and Metronome stay separate.
+- **Tuner** shows the measured frequency, nearest equal-tempered note, reference frequency and a −50…+50 cents bar. Tap **Settings** or press and hold the reading to choose Vocals (default), Piano or Guitar and set A4 from 415 to 466 Hz in 1 Hz steps. **Reset to 440 Hz** restores the default. The Watch saves the profile and reference locally. Tone always uses fixed Hz.
 - **Tone:** choose Hz with a deliberate Digital Crown turn (10 Hz steps after a movement dead zone), larger 1 Hz buttons or 440/880/1000 Hz shortcuts, then explicitly Start/Stop. The full 20–8000 Hz oscillator range remains selectable on every output. The Hz control receives explicit Crown focus on opening Tone, returning from a system prompt and after tone actions, so Crown rotations adjust frequency while touch scrolling remains available. Weak-bass/Bluetooth guidance explains the Watch speaker’s limitations without blocking playback or changing the requested frequency. A sine oscillator preserves phase while ramping gain/frequency; output gain is capped at 0.15 and starts at 0.10.
 
 - **Metronome:** 30–240 BPM via Crown or 1 BPM buttons, 1–8 beats per bar, optional first-beat accent, visual beat indicator, and explicit Start/Stop. Clicks are scheduled per rendered audio sample; live tempo changes retain fractional beat progress.
@@ -67,7 +67,7 @@ The active Pitchy adaptation uses a normalized square difference function, selec
 | Profile | Signal policy | Supported analysis range |
 | --- | --- | --- |
 | **Vocals (default)** | Shared Pitchy estimator; two-frame acquisition/isolated-octave confirmation. Display averages log-frequency with a 220 ms time constant (60 ms for movements above 150 cents). Uncertainty clears immediately; no note snapping. | 40–2000 Hz. |
-| **Piano** | Shared Pitchy estimator; two-frame acquisition/isolated-octave confirmation. Play one key after its attack, pedal released. Equal-tempered reference A4 = 440 Hz; no stretch-tuning curve. | 27.5–4200 Hz. |
+| **Piano** | Pitchy uses two frames to acquire a note or confirm an octave change. Play one key after its attack, pedal released. Equal temperament uses your A4 setting without a stretch-tuning curve. | 27.5–4200 Hz. |
 | **Guitar** | Shared Pitchy estimator; direct readings without vocal averaging. Play one string and mute the others. | 55–2000 Hz. |
 
 Changing profile while listening immediately clears the reading and invalidates accumulated samples, temporal history and pending results. Profiles persist across launches; audio always launches stopped. Neither Piano nor Vocals is a chord/polyphonic tuner. Piano does not calculate a professional piano stretch-tuning curve or separate beating unison strings.
@@ -78,7 +78,7 @@ Piano inharmonicity can bias pitch readings sharp. The piano profile uses equal 
 
 ## Watch controls
 
-The common Start/Stop/Cancel footer is capped at 140 points, inset at least 24 points horizontally and given a 12-point bottom inset. Tone's ± buttons are 44×44-point targets with exact 1 Hz edits. Presets sit immediately below the frequency controls so larger buttons do not push them into the footer.
+The common Start/Stop/Cancel footer is capped at 140 points, inset at least 24 points horizontally and inset 8 points from the bottom on screens narrower than 180 points or 12 points otherwise. Tone's ± buttons are 44×44-point targets with exact 1 Hz edits. Presets sit immediately below the frequency controls so larger buttons do not push them into the footer.
 
 Tone receives Crown input on an unbounded native axis that is never programmatically re-centered. This removes the short range end and reset-induced reverse delta. The higher-sensitivity native axis is divided by 1280 before filtering. A gesture must first travel 0.4 normalized units in one direction; subsequent 0.1-unit travel produces 10 Hz steps. These are SwiftUI axis units, not calibrated physical angles. Idle, a >250 ms input gap, reversal, explicit button/preset/start action, mode change and foreground return reset only the gesture dead zone. Separate small bumps do not accumulate. Frequency stays bounded to 20–8000 Hz. Both metronome tempo and bar-length ± controls use 44×44-point targets; metronome timing/amplitude are unchanged.
 

@@ -18,6 +18,12 @@ Run the Watch UI tests from the shared WatchTuner scheme on a simulator. Test mo
 
 `python3 Scripts/generate-project.py` regenerates the Watch project and shared scheme. To inspect a built app, add `--bundle 'path/to/Watch Tuner.app'` to the dependency audit, which inspects the Mach-O files inside the app and checks the source inventory and Pitchy attribution.
 
+## Concert pitch and small screens
+
+Tap the profile and Settings control in Tuner, or press and hold the reading. Scroll to **Concert pitch** and use the 1 Hz buttons to set A4 from 415 to 466 Hz. **Reset to 440 Hz** restores the default. This local preference changes the equal-tempered reference for all profiles. The measured frequency, detector range and Watch Tone frequencies stay unchanged.
+
+Run the Watch UI suite on a 40 mm screen starting at A440. Check the named screenshots for the stopped tuner, A4 adjustment, synthetic running reading and metronome. Confirm that the profile, measured Hz and cents remain legible above Start and Stop. Check that both A4 buttons, reset and Done are reachable by scrolling. Recheck on a larger Watch, including VoiceOver and Digital Crown adjustment in Tone and Metronome. The simulator cannot verify touch comfort, audible tuning or Crown response on a physical Watch.
+
 ## Known failing tests
 
 Three strict production-pipeline cases are known to fail on macOS:

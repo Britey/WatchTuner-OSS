@@ -37,11 +37,11 @@ struct TunerMeasurement {
     let referenceHz: Double
     let cents: Double
 
-    init?(hz: Double, target: GuitarString?) {
-        guard let note = MusicalNote(frequency: hz) else { return nil }
+    init?(hz: Double, target: GuitarString?, a4Hz: Int = ConcertPitch.standard) {
+        guard let note = MusicalNote(frequency: hz, a4Hz: Double(a4Hz)) else { return nil }
         detected = note
         self.hz = hz
-        referenceHz = target.map { MusicalNote.frequency(midi: $0.rawValue) } ?? note.referenceHz
+        referenceHz = target.map { MusicalNote.frequency(midi: $0.rawValue, a4Hz: Double(a4Hz)) } ?? note.referenceHz
         cents = target == nil ? note.cents : 1200 * log2(hz / referenceHz)
     }
 

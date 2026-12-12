@@ -47,8 +47,46 @@ final class WatchTunerIOSUITests: XCTestCase {
         setProfile(original, in: app)
     }
 
-    func testPlayByNoteAndReturnToLiteralFrequency() {
+    func testConcertPitchPersistsAndOnlyRetunesNamedTones() {
         let app = launch()
+        let reference = element("tuner-reference", in: app)
+        func choose(_ value: Int) {
+            app.buttons["profile-settings"].tap()
+            let preset = app.buttons["reference-\(value)"]
+            if !preset.isHittable { app.swipeUp() }
+            preset.tap()
+            app.buttons["profiles-done"].tap()
+        }
+        XCTAssertEqual(reference.label, "A4 = 440 Hz")
+        select("Tone", in: app)
+        let field = app.textFields["frequency-input"]
+        app.buttons["tone-note"].tap()
+        app.buttons["A4"].tap()
+        field.tap()
+        app.buttons["clear-frequency"].tap()
+        field.typeText("8001")
+        app.buttons["apply-frequency"].tap()
+        XCTAssertTrue(app.staticTexts["frequency-error"].waitForExistence(timeout: 3))
+        choose(432)
+        XCTAssertEqual(field.value as? String, "432")
+        XCTAssertFalse(app.staticTexts["frequency-error"].exists)
+        XCTAssertEqual(app.buttons["tone-note"].label, "A4")
+        expectTransport("Play tone", in: app)
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(reference.wait(for: \.label, toEqual: "A4 = 432 Hz", timeout: 5))
+        select("Tone", in: app)
+        XCTAssertEqual(field.value as? String, "440")
+        choose(442)
+        XCTAssertEqual(field.value as? String, "440")
+        choose(440)
+        select("Tuner", in: app)
+        XCTAssertEqual(reference.label, "A4 = 440 Hz")
+        expectTransport("Listen", in: app)
+    }
+
+    func testPlayByNoteAndReturnToLiteralFrequency() {
+        let app = launch(["-concertPitchHz", "440"])
         select("Tone", in: app)
         let note = app.buttons["tone-note"]
         let field = app.textFields["frequency-input"]
@@ -166,7 +204,7 @@ final class WatchTunerIOSUITests: XCTestCase {
 
     #if targetEnvironment(simulator)
     func testGuitarTargetKeepsDetectedNoteAndResetsWithProfile() {
-        let app = launch(["--test-a2"])
+        let app = launch(["--test-a2", "-concertPitchHz", "440"])
         let original = element("current-profile", in: app).label
         setProfile("Guitar", in: app)
         let target = app.buttons["guitar-target"]
